@@ -70,6 +70,8 @@ a.tag:hover{color:var(--ink)}
 .pbox .v{font-family:"Pixelify Sans",Rubik,sans-serif;font-size:clamp(26px,3.4vw,38px);line-height:1.1;font-variant-numeric:tabular-nums}
 .pbox .t{font-size:13px;color:var(--soft)}
 .pbox.buy .v{color:var(--buy)}.pbox.sell .v{color:var(--sell)}
+.warn{margin:10px 0 0;font-size:14px;color:var(--down)}
+.tag.best{border-color:var(--gold);color:light-dark(#8a5a00,var(--gold));font-weight:600}
 .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px 18px;margin-top:16px}
 .stat .l{font-size:13px;color:var(--soft)}
 .stat .v{font-weight:600;font-variant-numeric:tabular-nums}
@@ -143,6 +145,7 @@ footer p{margin:4px 0}
             <option value="dmm">Deadman</option>
           </select>
         </label>
+        <button class="btn" id="best" type="button">Best margin now</button>
         <button class="btn" id="refresh" type="button">Refresh now</button>
       </div>
     </div>
@@ -204,7 +207,7 @@ footer p{margin:4px 0}
 
   <footer>
     <p>Prices come from the <a href="https://prices.runescape.wiki/">OSRS Wiki real-time prices API</a>, which is built from RuneLite players' Grand Exchange trades. This page refreshes them every 60 seconds, straight from your browser.</p>
-    <p>"Buy" is the latest instant-buy price, "Sell" the latest instant-sell price. Margin = buy price after 2% GE tax (capped at 5M, exempt items excluded) minus sell price. Volume per hour and the hourly average come from the Wiki's hourly feed, which runs a little behind the live prices.<span id="hourinfo"></span> Part of <a href="https://github.com/hhmakedon/07Flipper">07Flipper</a>.</p>
+    <p>"Buy at" is the latest instant-sell price (what your buy offer can fill at) and "Sell at" the latest instant-buy price. Margin = sell price minus 2% GE tax (capped at 5M, exempt items excluded) minus buy price. Best margins only lists items whose buy and sell prices both traded in the last hour. Volume per hour and the hourly average come from the Wiki's hourly feed, which runs a little behind the live prices.<span id="hourinfo"></span> Part of <a href="https://github.com/hhmakedon/07Flipper">07Flipper</a>.</p>
   </footer>
 </main>
 
@@ -216,6 +219,7 @@ const REFRESH = 60;
 const PAGE = 50;
 const TAX_FREE_NAMES = ['Chisel','Gardening trowel','Hammer','Needle','Old school bond','Pestle and mortar','Rake','Saw','Secateurs','Seed dibber','Shears','Spade','Watering can','Ardougne teleport (tablet)','Bass','Bread','Bronze arrow','Bronze dart','Cake','Camelot teleport (tablet)','Civitas illa fortis teleport','Cooked chicken','Cooked meat','Energy potion(4)','Energy potion(3)','Energy potion(2)','Energy potion(1)','Falador teleport (tablet)','Games necklace(8)','Herring','Iron arrow','Iron dart','Kourend castle teleport (tablet)','Lobster','Lumbridge teleport (tablet)','Mackerel','Meat pie','Mind rune','Pike','Ring of dueling(8)','Salmon','Shrimps','Steel arrow','Steel dart','Teleport to house (tablet)','Tuna','Varrock teleport (tablet)'];
 const NATURE_RUNE = 561;
+const FRESH = 3600;      // seconds: margin lists only use items whose buy and sell prices both traded this recently
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -249,7 +253,7 @@ const S = {
   items: [], byId: new Map(), taxFree: new Set(),
   latest: {}, hour: {}, hourTs: 0,
   lastOk: null, failing: false, nextAt: 0,
-  sel: null, period: store.get('period', '24h'), series: null, seriesKey: '',
+  sel: null, auto: false, period: store.get('period', '24h'), series: null, seriesKey: '',
   watch: store.get('watch', []), recent: store.get('recent', []),
   view: store.get('view', 'margin'), minvols: store.get('minvols', {}), f2p: store.get('f2p', false),
   sort: null, page: 0, hits: [], hi: -1
@@ -268,16 +272,20 @@ function tax(id, price) {
 }
 function row(it) {
   const l = S.latest[it.id] || {}, h = S.hour[it.id] || {};
-  const buy = l.high || null, sell = l.low || null;
-  const margin = buy && sell ? buy - tax(it.id, buy) - sell : null;
-  const roi = margin != null && sell ? margin / sell * 100 : null;
+  //a flipper buys at the low price (what instant sellers got) and sells at the high price (what instant buyers paid)
+  const buy = l.low || null, sell = l.high || null;
+  const margin = buy && sell ? sell - tax(it.id, sell) - buy : null;
+  const roi = margin != null && buy ? margin / buy * 100 : null;
   const vol = (h.highPriceVolume || 0) + (h.lowPriceVolume || 0);
   //compared with the latest hourly average the wiki has published (its 6h and 24h feeds lag by many hours)
   const avgHour = h.avgHighPrice && h.avgLowPrice ? (h.avgHighPrice + h.avgLowPrice) / 2 : (h.avgHighPrice || h.avgLowPrice || null);
   const mid = buy && sell ? (buy + sell) / 2 : (buy || sell);
   const change = avgHour && mid ? (mid - avgHour) / avgHour * 100 : null;
   const limitProfit = margin != null && it.limit ? margin * it.limit : null;
-  return { it, buy, sell, buyT: l.highTime, sellT: l.lowTime, margin, roi, vol, avgHour, change, limitProfit };
+  //both prices need a recent trade, or the margin pairs prices from different moments
+  const now = Date.now() / 1000;
+  const fresh = !!(l.lowTime && l.highTime) && now - Math.min(l.lowTime, l.highTime) <= FRESH;
+  return { it, buy, sell, buyT: l.lowTime, sellT: l.highTime, margin, roi, vol, avgHour, change, limitProfit, fresh };
 }
 
 /* ---------- status line ---------- */
@@ -306,6 +314,7 @@ async function loadPrices() {
     S.latest = l.data || {}; S.hour = h.data || {}; S.hourTs = h.timestamp || 0;
     $('hourinfo').textContent = S.hourTs ? ` The newest hour it has published started ${ago(S.hourTs)}.` : '';
     S.lastOk = Date.now(); S.failing = false;
+    if (S.auto) showBest();
   } catch (e) {
     S.failing = true;
   }
@@ -348,14 +357,37 @@ function drawResults() {
   q.setAttribute('aria-activedescendant', S.hi >= 0 ? 'opt-' + S.hi : '');
 }
 
+/* ---------- best-margin showcase ---------- */
+//the same rules as the Best margins list: fresh buy and sell prices, enough volume, a positive margin
+function bestMargin() {
+  const mv = S.minvols.margin ?? MINVOL_DEFAULT.margin;
+  let best = null;
+  for (const it of S.items) {
+    const r = row(it);
+    if (r.buy && r.sell && r.fresh && r.margin > 0 && r.vol >= mv && (!S.f2p || !it.members) && (!best || r.margin > best.margin)) best = r;
+  }
+  return best && best.it;
+}
+function showBest() {
+  const it = bestMargin() || S.byId.get(store.get('last', 0)) || S.byId.get(4151);
+  if (it && it !== S.sel) select(it.id, 'auto');
+  else if (it) { S.auto = true; drawDetail(); }
+}
+
 /* ---------- detail ---------- */
-function select(id, push = true) {
+//how: 'user' picked it (search, lists), 'hash' came from the address, 'auto' is the best-margin showcase,
+//'keep' redraws the same item without changing who chose it
+function select(id, how = 'user') {
   const it = S.byId.get(+id);
   if (!it) return;
+  if (how !== 'keep') S.auto = how === 'auto';
   S.sel = it;
-  S.recent = [it.id, ...S.recent.filter(x => x !== it.id)].slice(0, 8);
-  store.set('recent', S.recent); store.set('last', it.id);
-  if (push && location.hash !== '#item-' + it.id) history.replaceState(null, '', '#item-' + it.id);
+  if (how === 'user' || how === 'hash') {
+    S.recent = [it.id, ...S.recent.filter(x => x !== it.id)].slice(0, 8);
+    store.set('recent', S.recent); store.set('last', it.id);
+  }
+  if (how === 'user' && location.hash !== '#item-' + it.id) history.replaceState(null, '', '#item-' + it.id);
+  if (how === 'auto' && location.hash) history.replaceState(null, '', location.pathname + location.search);
   document.title = it.name + ' · 07Flipper prices';
   S.series = null;
   drawDetail(); drawSide();
@@ -372,7 +404,7 @@ function drawDetail() {
   const stats = [
     ['Margin after tax', r.margin == null ? '–' : gp(r.margin) + ' gp', r.margin > 0 ? 'pos' : r.margin < 0 ? 'neg' : ''],
     ['Return on investment', pct(r.roi), r.roi > 0 ? 'pos' : r.roi < 0 ? 'neg' : ''],
-    ['GE tax on sale', r.buy ? gp(tax(it.id, r.buy)) + ' gp' : '–', ''],
+    ['GE tax when you sell', r.sell ? gp(tax(it.id, r.sell)) + ' gp' : '–', ''],
     ['Buy limit (4h)', it.limit ? gp(it.limit) : 'unknown', ''],
     ['Profit per full limit', r.limitProfit == null ? '–' : short(r.limitProfit) + ' gp', r.limitProfit > 0 ? 'pos' : r.limitProfit < 0 ? 'neg' : ''],
     ['Traded per hour', gp(r.vol), ''],
@@ -387,6 +419,7 @@ function drawDetail() {
         <h2>${esc(it.name)}</h2>
         <p class="ex">${esc(it.examine || '')}</p>
         <div class="tags">
+          ${S.auto ? '<span class="tag best">Best margin right now</span>' : ''}
           <span class="tag">${it.members ? 'Members' : 'Free-to-play'}</span>
           <span class="tag">ID ${it.id}</span>
           <a class="tag" href="https://prices.runescape.wiki/osrs/item/${it.id}" target="_blank" rel="noopener">Wiki prices</a>
@@ -396,15 +429,16 @@ function drawDetail() {
       <button class="star" id="star" type="button" aria-pressed="${watched}" aria-label="${watched ? 'Remove from' : 'Add to'} watchlist" title="${watched ? 'Remove from' : 'Add to'} watchlist">${watched ? '★' : '☆'}</button>
     </div>
     <div class="prices">
-      <div class="pbox buy"><div class="l">Buy price (instant buy)</div><div class="v">${r.buy ? gp(r.buy) : '–'}</div><div class="t">${ago(r.buyT)}</div></div>
-      <div class="pbox sell"><div class="l">Sell price (instant sell)</div><div class="v">${r.sell ? gp(r.sell) : '–'}</div><div class="t">${ago(r.sellT)}</div></div>
+      <div class="pbox buy"><div class="l">Buy at</div><div class="v">${r.buy ? gp(r.buy) : '–'}</div><div class="t">last instant sell, ${ago(r.buyT)}</div></div>
+      <div class="pbox sell"><div class="l">Sell at</div><div class="v">${r.sell ? gp(r.sell) : '–'}</div><div class="t">last instant buy, ${ago(r.sellT)}</div></div>
     </div>
+    ${r.buy && r.sell && !r.fresh ? `<p class="warn">One of these prices hasn’t traded in over an hour, so the margin may be out of date.</p>` : ''}
     <div class="stats">${stats.map(([l, v, c]) => `<div class="stat"><div class="l">${l}</div><div class="v ${c}">${v}</div></div>`).join('')}</div>
     <div class="chart-head">
       <h3>Price history</h3>
       <div class="seg" role="group" aria-label="Time range">${['24h', '7d', '30d', '1y'].map(p => `<button type="button" data-p="${p}" aria-pressed="${p === S.period}">${p}</button>`).join('')}</div>
     </div>
-    <div class="legend"><span><i style="background:var(--buy)"></i>Buy (avg instant buy)</span><span><i style="background:var(--sell)"></i>Sell (avg instant sell)</span><span><i style="background:var(--soft);opacity:.5;height:8px"></i>Volume</span></div>
+    <div class="legend"><span><i style="background:var(--buy)"></i>Buy at (avg instant sell)</span><span><i style="background:var(--sell)"></i>Sell at (avg instant buy)</span><span><i style="background:var(--soft);opacity:.5;height:8px"></i>Volume</span></div>
     <div class="chartbox"><svg id="chart" role="img" aria-label="Price history chart"></svg><div id="tip" hidden></div></div>`;
   chartRO.observe($('chart'));
   drawChart();
@@ -463,11 +497,11 @@ function drawChart() {
   const vmax = Math.max(1, ...data.map(p => (p.highPriceVolume || 0) + (p.lowPriceVolume || 0)));
   const vy0 = T + pH + 8 + volH;
   const line = k => {
-    let d = '', pen = false;
+    //a bucket with no trade on this side is skipped and the line joins the trades either side of it
+    let d = '';
     for (const p of data) {
-      if (p[k] == null) { pen = false; continue; }
-      d += (pen ? 'L' : 'M') + x(p.timestamp).toFixed(1) + ',' + y(p[k]).toFixed(1);
-      pen = true;
+      if (p[k] == null) continue;
+      d += (d ? 'L' : 'M') + x(p.timestamp).toFixed(1) + ',' + y(p[k]).toFixed(1);
     }
     return d;
   };
@@ -478,11 +512,11 @@ function drawChart() {
   svg.innerHTML = `
     ${ticks.map(v => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${L - 8}" y="${y(v) + 4}" text-anchor="end">${short(v)}</text>`).join('')}
     ${data.map(p => { const v = (p.highPriceVolume || 0) + (p.lowPriceVolume || 0); const h = v / vmax * volH; return v ? `<rect x="${(x(p.timestamp) - bw / 2).toFixed(1)}" y="${(vy0 - h).toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" fill="var(--soft)" opacity=".35"/>` : ''; }).join('')}
-    <path d="${line('avgLowPrice')}" fill="none" stroke="var(--sell)" stroke-width="2" stroke-linejoin="round"/>
-    <path d="${line('avgHighPrice')}" fill="none" stroke="var(--buy)" stroke-width="2" stroke-linejoin="round"/>
+    <path d="${line('avgHighPrice')}" fill="none" stroke="var(--sell)" stroke-width="2" stroke-linejoin="round"/>
+    <path d="${line('avgLowPrice')}" fill="none" stroke="var(--buy)" stroke-width="2" stroke-linejoin="round"/>
     ${xt.map((t, i) => `<text x="${x(t)}" y="${H - 8}" text-anchor="${i === 0 ? 'start' : i === nx ? 'end' : 'middle'}">${esc(timeLabel(t))}</text>`).join('')}
     <line id="cross" y1="${T}" y2="${vy0}" stroke="var(--soft)" stroke-dasharray="3 3" visibility="hidden"/>
-    <circle id="ch" r="4" fill="var(--buy)" visibility="hidden"/><circle id="cl" r="4" fill="var(--sell)" visibility="hidden"/>`;
+    <circle id="ch" r="4" fill="var(--sell)" visibility="hidden"/><circle id="cl" r="4" fill="var(--buy)" visibility="hidden"/>`;
   geo = { data, x, y, L, R, W };
 }
 const chartRO = new ResizeObserver(() => drawChart());
@@ -501,7 +535,7 @@ function hover(e) {
     else { c.setAttribute('cx', px); c.setAttribute('cy', geo.y(best[k])); c.setAttribute('visibility', 'visible'); }
   }
   const when = new Date(best.timestamp * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-  tip.innerHTML = `<b>${esc(when)}</b><br><span style="color:var(--buy)">Buy ${gp(best.avgHighPrice)}</span><br><span style="color:var(--sell)">Sell ${gp(best.avgLowPrice)}</span><br>Volume ${gp((best.highPriceVolume || 0) + (best.lowPriceVolume || 0))}`;
+  tip.innerHTML = `<b>${esc(when)}</b><br><span style="color:var(--buy)">Buy at ${best.avgLowPrice == null ? 'no trades' : gp(best.avgLowPrice)}</span><br><span style="color:var(--sell)">Sell at ${best.avgHighPrice == null ? 'no trades' : gp(best.avgHighPrice)}</span><br>Volume ${gp((best.highPriceVolume || 0) + (best.lowPriceVolume || 0))}`;
   tip.hidden = false;
   const tw = tip.offsetWidth;
   tip.style.left = Math.min(Math.max(0, px + 12), rect.width - tw) + 'px';
@@ -529,19 +563,19 @@ function drawSide() {
 
 /* ---------- browse table ---------- */
 const COLS = [
-  ['name', 'Item'], ['buy', 'Buy'], ['sell', 'Sell'], ['margin', 'Margin'], ['roi', 'ROI'],
+  ['name', 'Item'], ['buy', 'Buy at'], ['sell', 'Sell at'], ['margin', 'Margin'], ['roi', 'ROI'],
   ['vol', 'Vol / hour'], ['limit', 'Limit'], ['limitProfit', 'Profit / limit'], ['change', 'vs hour avg']
 ];
 const VIEW_SORT = { margin: ['margin', -1], volume: ['vol', -1], risers: ['change', -1], fallers: ['change', 1], profit: ['limitProfit', -1], expensive: ['buy', -1] };
 //each view keeps its own minimum volume: margin views hide items that barely trade, "Most expensive" shows everything
-const MINVOL_DEFAULT = { margin: 50, profit: 50, risers: 50, fallers: 50, volume: 0, expensive: 0 };
+const MINVOL_DEFAULT = { margin: 10, profit: 10, risers: 50, fallers: 50, volume: 0, expensive: 0 };
 const minvol = () => S.minvols[S.view] ?? MINVOL_DEFAULT[S.view] ?? 0;
 function drawTable() {
   if (!S.items.length) return;
   const [key, dir] = S.sort || VIEW_SORT[S.view];
   const mv = minvol();
   let rows = S.items.map(row).filter(r => r.buy && r.sell && r.vol >= mv && (!S.f2p || !r.it.members));
-  if (S.view === 'margin' || S.view === 'profit') rows = rows.filter(r => r.margin > 0);
+  if (S.view === 'margin' || S.view === 'profit') rows = rows.filter(r => r.margin > 0 && r.fresh);
   const val = r => key === 'name' ? r.it.name : key === 'limit' ? (r.it.limit || 0) : r[key];
   rows.sort((a, b) => {
     const A = val(a), B = val(b);
@@ -610,19 +644,20 @@ $('thead').addEventListener('click', e => {
   S.page = 0; drawTable();
 });
 $('view').addEventListener('change', e => { S.view = e.target.value; S.sort = null; S.page = 0; store.set('view', S.view); $('minvol').value = minvol(); drawTable(); });
-$('minvol').addEventListener('input', e => { S.minvols[S.view] = Math.max(0, +e.target.value || 0); S.page = 0; store.set('minvols', S.minvols); drawTable(); });
-$('f2p').addEventListener('change', e => { S.f2p = e.target.checked; S.page = 0; store.set('f2p', S.f2p); drawTable(); });
+$('minvol').addEventListener('input', e => { S.minvols[S.view] = Math.max(0, +e.target.value || 0); S.page = 0; store.set('minvols', S.minvols); drawTable(); if (S.auto && S.view === 'margin') showBest(); });
+$('f2p').addEventListener('change', e => { S.f2p = e.target.checked; S.page = 0; store.set('f2p', S.f2p); drawTable(); if (S.auto) showBest(); });
 $('prev').addEventListener('click', () => { S.page--; drawTable(); });
 $('next').addEventListener('click', () => { S.page++; drawTable(); });
 $('refresh').addEventListener('click', () => { loadPrices(); if (S.sel) loadSeries(true); });
+$('best').addEventListener('click', () => { showBest(); scrollTo({ top: 0, behavior: 'smooth' }); });
 $('market').addEventListener('change', async e => {
   S.market = e.target.value; store.set('market', S.market);
   S.lastOk = null; drawStatus();
   try { await loadItems(); } catch { S.failing = true; drawStatus(); return; }
   await loadPrices();
-  if (S.sel) select(S.sel.id, false);
+  if (S.sel) select(S.sel.id, 'keep');
 });
-addEventListener('hashchange', () => { const m = location.hash.match(/^#item-(\d+)$/); if (m && (!S.sel || S.sel.id !== +m[1])) select(m[1], false); });
+addEventListener('hashchange', () => { const m = location.hash.match(/^#item-(\d+)$/); if (m && (!S.sel || S.sel.id !== +m[1])) select(m[1], 'hash'); });
 
 /* ---------- start ---------- */
 async function start() {
@@ -640,9 +675,10 @@ async function start() {
       await new Promise(r => setTimeout(r, Math.min(30000, 3000 * (tries + 1))));
     }
   }
+  //an item in the address opens that item; otherwise the page showcases the best margin right now
   const m = location.hash.match(/^#item-(\d+)$/);
-  const first = m && S.byId.has(+m[1]) ? +m[1] : S.byId.has(store.get('last', 0)) ? store.get('last', 0) : 4151;
-  select(first, !!m);
+  if (m && S.byId.has(+m[1])) select(m[1], 'hash');
+  else { S.auto = true; $('detail-msg').textContent = 'Finding the best margin right now…'; }
   await refreshLoop();
   setInterval(refreshLoop, REFRESH * 1000);
 }
