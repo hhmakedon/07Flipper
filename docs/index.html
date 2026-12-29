@@ -7,7 +7,7 @@
 <meta name="description" content="Live Old School RuneScape Grand Exchange prices from the OSRS Wiki, refreshed every minute. Search any of 4,600+ items, see its margin after tax, buy limit and volume, chart its price history, and browse the best margins, most traded and most expensive items.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@500;700&family=Rubik:wght@400;500;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@700&family=Rubik:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
 :root{color-scheme:light dark;
 --bg:light-dark(#f3ecdd,#17130d);--panel:light-dark(#fffbf2,#241e15);--line:light-dark(#e2d6bd,#3a3124);
@@ -19,7 +19,9 @@
 *{box-sizing:border-box;min-width:0}
 html,body{margin:0}
 body{background:var(--bg);color:var(--ink);font:16px/1.5 Rubik,system-ui,sans-serif;overflow-x:clip}
-h1,h2,h3{font-family:"Pixelify Sans",Rubik,sans-serif;font-weight:700;line-height:1.05;margin:0}
+h1,h2,h3{font-family:Rubik,system-ui,sans-serif;font-weight:700;line-height:1.1;margin:0;letter-spacing:-.01em}
+/* the pixel font is only for the site title: its 3s and 8s look alike, so prices and item names use Rubik */
+header h1{font-family:"Pixelify Sans",Rubik,sans-serif;letter-spacing:0}
 a{color:inherit}
 button,select,input{font:inherit;color:inherit}
 button{cursor:pointer}
@@ -67,7 +69,7 @@ a.tag:hover{color:var(--ink)}
 .prices{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-top:20px}
 .pbox{border-radius:12px;padding:12px 14px;background:light-dark(#f8f0de,#2c251a)}
 .pbox .l{font-size:14px;color:var(--soft)}
-.pbox .v{font-family:"Pixelify Sans",Rubik,sans-serif;font-size:clamp(26px,3.4vw,38px);line-height:1.1;font-variant-numeric:tabular-nums}
+.pbox .v{font-weight:700;font-size:clamp(26px,3.4vw,38px);line-height:1.15;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
 .pbox .t{font-size:13px;color:var(--soft)}
 .pbox.buy .v{color:var(--buy)}.pbox.sell .v{color:var(--sell)}
 .warn{margin:10px 0 0;font-size:14px;color:var(--down)}
