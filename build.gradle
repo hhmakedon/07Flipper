@@ -1,0 +1,51 @@
+
+plugins {
+	id 'java'
+}
+
+repositories {
+	maven {
+		url = 'https://repo.runelite.net'
+	}
+	mavenCentral()
+}
+
+def runeLiteVersion = 'latest.release'
+def lombokVersion = '1.18.48'
+
+dependencies {
+    compileOnly group: 'net.runelite', name:'client', version: runeLiteVersion
+    compileOnly "org.projectlombok:lombok:${lombokVersion}"
+    annotationProcessor "org.projectlombok:lombok:${lombokVersion}"
+
+
+    testImplementation 'junit:junit:4.12'
+    testImplementation 'org.slf4j:slf4j-simple:1.7.12'
+    testImplementation group: 'net.runelite', name:'client', version: runeLiteVersion, {
+        exclude group: 'ch.qos.logback', module: 'logback-classic'
+    }
+}
+
+group = 'com.flipper07'
+version = '1.0.0'
+
+tasks.withType(JavaCompile) {
+	options.encoding = 'UTF-8'
+	options.release.set(11)
+}
+
+test {
+    //some tests serialize java.time types with a plain Gson, which newer JDKs only allow when java.time is opened
+    jvmArgs '--add-opens', 'java.base/java.time=ALL-UNNAMED'
+}
+
+tasks.register('runPlugin', JavaExec) {
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.flipper07.PluginRunner'
+    jvmArgs "-ea"
+    //the normal RuneLite launcher passes these; without them the client can't start on macOS with newer JDKs
+    jvmArgs "--add-exports=java.desktop/com.apple.eawt=ALL-UNNAMED",
+            "--add-opens=java.desktop/com.apple.eawt=ALL-UNNAMED",
+            "--add-exports=java.desktop/com.apple.eawt.event=ALL-UNNAMED"
+    args "--developer-mode"
+}

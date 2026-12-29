@@ -1,0 +1,1380 @@
+/*
+ * Copyright (c) 2020, Belieal <https://github.com/Belieal>
+ * All rights reserved.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are met:
+ *
+ * 1. Redistributions of source code must retain the above copyright notice, this
+ *    list of conditions and the following disclaimer.
+ *
+ * 2. Redistributions in binary form must reproduce the above copyright notice,
+ *    this list of conditions and the following disclaimer in the documentation
+ *    and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+ * DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+ * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+ * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+ * SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+ * CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+ * OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+ * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ */
+
+package com.flipper07.controller;
+
+import com.flipper07.FlippingConfig;
+import com.flipper07.db.TradePersister;
+import com.flipper07.jobs.TimeseriesFetcher;
+import com.flipper07.model.*;
+import com.flipper07.ui.MasterPanel;
+import com.flipper07.ui.flipping.FlippingPanel;
+import com.flipper07.ui.gehistorytab.GeHistoryTabPanel;
+import com.flipper07.ui.slots.SlotsPanel;
+import com.flipper07.ui.statistics.StatsPanel;
+import com.flipper07.ui.uiutilities.GeSpriteLoader;
+import com.flipper07.ui.widgets.SlotActivityTimer;
+import com.flipper07.jobs.CacheUpdaterJob;
+import com.flipper07.ui.widgets.SlotStateDrawer;
+import com.flipper07.ui.widgets.OfferGraphChartOverlay;
+import com.flipper07.utilities.*;
+import com.flipper07.jobs.WikiDataFetcherJob;
+import com.google.common.primitives.Shorts;
+import com.google.gson.Gson;
+import com.google.inject.Provides;
+import lombok.Getter;
+import lombok.Setter;
+import lombok.extern.slf4j.Slf4j;
+import net.runelite.api.*;
+import net.runelite.api.events.*;
+import net.runelite.api.gameval.InterfaceID;
+import net.runelite.api.gameval.VarbitID;
+import net.runelite.api.widgets.*;
+import net.runelite.client.callback.ClientThread;
+import net.runelite.client.config.ConfigManager;
+import net.runelite.client.eventbus.EventBus;
+import net.runelite.client.eventbus.Subscribe;
+import net.runelite.client.events.ClientShutdown;
+import net.runelite.client.events.ConfigChanged;
+import net.runelite.client.game.ItemManager;
+import net.runelite.client.input.KeyListener;
+import net.runelite.client.input.KeyManager;
+import net.runelite.client.plugins.Plugin;
+import net.runelite.client.plugins.PluginDescriptor;
+import net.runelite.client.ui.ClientToolbar;
+import net.runelite.client.ui.FontManager;
+import net.runelite.client.ui.NavigationButton;
+import net.runelite.client.ui.overlay.tooltip.TooltipManager;
+import net.runelite.client.util.ImageUtil;
+import net.runelite.client.util.Filepath;
+import net.runelite.client.game.ItemStats;
+import okhttp3.*;
+
+import javax.inject.Inject;
+import javax.swing.SwingUtilities;
+import java.awt.*;
+import java.awt.event.KeyEvent;
+import java.io.IOException;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.List;
+import java.util.*;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
+
+
+@Slf4j
+@PluginDescriptor(
+        name = "07Flipper",
+        internalName = "07flipper",
+        description = "GE flipping with live 1-minute prices from the OSRS Wiki",
+        tags = {"flipping", "grand exchange", "ge", "flip", "profit", "margin", "prices"}
+)
+public class FlippingPlugin extends Plugin {
+    public static final String CONFIG_GROUP = "07flipper";
+    public static final String ACCOUNT_WIDE = "Accountwide";
+
+    private static final Set<String> AUTO_SAVE_CONFIG_KEYS = Set.of(
+        "autoSaveEnabled",
+        "autoSaveInterval",
+        "showAutoSaveDisplay"
+    );
+    private static final Set<String> AUTO_SAVE_TASK_KEYS = Set.of(
+        "autoSaveEnabled",
+        "autoSaveInterval"
+    );
+
+    @Inject
+    @Getter
+    private Client client;
+    @Inject
+    @Getter
+    private ClientThread clientThread;
+    @Inject
+    @Getter
+    private ScheduledExecutorService executor;
+    private ScheduledFuture generalRepeatingTasks;
+    @Inject
+    private ClientToolbar clientToolbar;
+    private NavigationButton navButton;
+
+    @Inject
+    private TooltipManager tooltipManager;
+
+
+    @Inject
+    @Getter
+    private FlippingConfig config;
+
+    @Inject
+    @Getter
+    private ItemManager itemManager;
+
+    @Inject
+    private KeyManager keyManager;
+    private KeyListener offerEditorKeyListener;
+
+    @Inject
+    @Getter
+    private OkHttpClient httpClient;
+
+    @Inject
+    @Getter
+    private TimeseriesFetcher timeseriesFetcher;
+
+    @Getter
+    private FlippingPanel flippingPanel;
+    @Getter
+    private StatsPanel statPanel;
+    @Getter
+    private SlotsPanel slotsPanel;
+    @Getter
+    private MasterPanel masterPanel;
+    @Getter
+    private GeHistoryTabPanel geHistoryTabPanel;
+
+    //this flag is to know that when we see the login screen an account has actually logged out and its not just that the
+    //client has started.
+    private boolean previouslyLoggedIn;
+
+    //the display name of the account whose trade list the user is currently looking at as selected
+    //through the dropdown menu
+    @Getter
+    private String accountCurrentlyViewed = ACCOUNT_WIDE;
+
+    //the display name of the currently logged in user. This is the only account that can actually receive offers
+    //as this is the only account currently logged in.
+    @Getter
+    @Setter
+    private String currentlyLoggedInAccount;
+
+    //some events come before a display name has been retrieved and since a display name is crucial for figuring out
+    //which account's trade list to add to, we queue the events here to be processed as soon as a display name is set.
+    @Getter
+    private List<OfferEvent> eventsReceivedBeforeFullLogin = new ArrayList<>();
+
+    //building the account wide trade list is an expensive operation so we store it in this variable and only recompute
+    //it if we have gotten an update since the last account wide trade list build.
+    @Setter
+    boolean updateSinceLastItemAccountWideBuild = true;
+    @Setter
+    boolean updateSinceLastRecipeFlipGroupAccountWideBuild = true;
+    List<FlippingItem> prevBuiltAccountWideItemList;
+    List<RecipeFlipGroup> prevBuildAccountWideRecipeFlipGroup;
+
+    //updates the cache by monitoring the directory and loading a file's contents into the cache if it has been changed
+    private CacheUpdaterJob cacheUpdaterJob;
+    private WikiDataFetcherJob wikiDataFetcherJob;
+
+    private ScheduledFuture slotTimersTask;
+    private ScheduledFuture autoSaveTask;
+    @Getter
+    private Instant nextScheduledAutoSave;
+    private Instant startUpTime = Instant.now();
+
+    @Getter
+    private int loginTickCount;
+
+    private OptionHandler optionHandler;
+
+    @Getter
+    private DataHandler dataHandler;
+    private GameUiChangesHandler gameUiChangesHandler;
+    private NewOfferEventPipelineHandler newOfferEventPipelineHandler;
+
+    @Getter
+    private WikiRequestWrapper lastWikiRequestWrapper;
+    @Getter
+    private Instant timeOfLastWikiRequest;
+
+    @Inject
+    public Gson gson;
+    @Inject
+    private EventBus eventBus;
+
+    public TradePersister tradePersister;
+    /**
+     * Hardcore worlds have their own economy, so their trades are kept in a separate history folder
+     * (HARDCORE_DATA_FOLDER inside the plugin directory). This tracks which folder is loaded.
+     */
+    private boolean hardcoreDataLoaded;
+    static final String HARDCORE_DATA_FOLDER = "hc";
+    /** The wiki market whose prices apply to the world the player is on (or was last on). */
+    @Getter
+    private volatile WikiDataSource currentWikiDataSource = WikiDataSource.REGULAR;
+    @Getter
+    private RecipeHandler recipeHandler;
+    private FlippingItemHandler flippingItemHandler;
+    @Getter
+    private SlotStateDrawer slotStateDrawer;
+    @Inject
+    private OfferGraphChartOverlay offerGraphChartOverlay;
+
+    @Override
+    protected void startUp() throws IOException {
+        accountCurrentlyViewed = ACCOUNT_WIDE;
+
+        hardcoreDataLoaded = false;
+        currentWikiDataSource = WikiDataSource.REGULAR;
+        tradePersister = createTradePersister(false);
+        recipeHandler = new RecipeHandler(gson, httpClient, null);
+        flippingItemHandler = new FlippingItemHandler(this);
+
+        optionHandler = new OptionHandler(this);
+        dataHandler = new DataHandler(this);
+        gameUiChangesHandler = new GameUiChangesHandler(this, eventBus);
+        newOfferEventPipelineHandler = new NewOfferEventPipelineHandler(this);
+        slotStateDrawer = new SlotStateDrawer(this, this.tooltipManager, client, timeseriesFetcher);
+        eventBus.register(slotStateDrawer);
+        flippingPanel = new FlippingPanel(this);
+        statPanel = new StatsPanel(this);
+        geHistoryTabPanel = new GeHistoryTabPanel(this);
+        slotsPanel = new SlotsPanel(this, itemManager);
+
+        masterPanel = new MasterPanel(this, flippingPanel, statPanel, slotsPanel);
+        masterPanel.addView(geHistoryTabPanel, "ge history");
+        navButton = NavigationButton.builder()
+                .tooltip("07Flipper")
+                .icon(ImageUtil.loadImageResource(getClass(), "/graph_icon_green.png"))
+                .priority(3)
+                .panel(masterPanel)
+                .build();
+
+        clientToolbar.addNavigation(navButton);
+        offerEditorKeyListener = offerEditorKeyListener();
+        keyManager.registerKeyListener(offerEditorKeyListener);
+        //the chart overlay is a singleton, so it is registered here (and unregistered in
+        //shutDown) instead of registering itself on injection; otherwise it would keep
+        //rendering after the plugin is disabled
+        offerGraphChartOverlay.activate();
+        clientThread.invokeLater(() ->
+        {
+            switch (client.getGameState()) {
+                case STARTING:
+                case UNKNOWN:
+                    return false;
+            }
+
+            //if the plugin is enabled while logged in on a hardcore world, load the hardcore history
+            //right away instead of loading the regular one and switching on the login handling below
+            if (client.getGameState() == GameState.LOGGED_IN && isOnHardcoreWorld()) {
+                try {
+                    tradePersister = createTradePersister(true);
+                    hardcoreDataLoaded = true;
+                } catch (IOException | RuntimeException e) {
+                    //handleLogin retries the switch and won't track trades if it fails again
+                    log.warn("couldn't set up the hardcore history folder on startup", e);
+                }
+            }
+
+            //each step is guarded so a failure doesn't drop the invokeLater task, which would leave
+            //the account selector empty (an empty selector crashes every paint of the panel)
+            Safely.run("loading data on startup", dataHandler::loadData);
+            Safely.run("setting up the account selector dropdown", () ->
+                masterPanel.setupAccSelectorDropdown(dataHandler.getCurrentAccounts()));
+            generalRepeatingTasks = setupRepeatingTasks(1000);
+            if (config.autoSaveEnabled()) {
+                autoSaveTask = startAutoSave();
+            }
+            Safely.run("starting jobs", this::startJobs);
+
+            //this is only relevant if the user downloads/enables the plugin after they login.
+            if (client.getGameState() == GameState.LOGGED_IN) {
+                log.debug("user is already logged in when they downloaded/enabled the plugin");
+                onLoggedInGameState();
+            }
+
+            GeSpriteLoader.setClientSpriteOverrides(client);
+            return true;
+        });
+    }
+
+    @Override
+    protected void shutDown() {
+        log.debug("shutdown running!");
+        offerGraphChartOverlay.deactivate();
+
+        if (offerEditorKeyListener != null) {
+            keyManager.unregisterKeyListener(offerEditorKeyListener);
+            offerEditorKeyListener = null;
+        }
+
+        if (gameUiChangesHandler != null) {
+            gameUiChangesHandler.shutdown();
+            gameUiChangesHandler = null;
+        }
+
+        //the drawer modifies the ge slot widgets themselves (colored borders and quick look
+        //icons), and the game only resets those widgets when the ge interface is rebuilt, so
+        //they must be reverted manually to not linger after the plugin is disabled
+        if (slotStateDrawer != null) {
+            //captured in a local so the deferred reset still sees it after the field is nulled
+            SlotStateDrawer drawer = slotStateDrawer;
+            eventBus.unregister(drawer);
+            clientThread.invokeLater(Safely.safely("resetting ge slot visuals on shutdown", () -> {
+                drawer.resetAllSlots();
+                GeSpriteLoader.clearClientSpriteOverrides(client);
+            }));
+            slotStateDrawer = null;
+        }
+
+        if (cacheUpdaterJob != null) {
+            cacheUpdaterJob.stop();
+            cacheUpdaterJob = null;
+        }
+        if (wikiDataFetcherJob != null) {
+            wikiDataFetcherJob.stop();
+            wikiDataFetcherJob = null;
+        }
+        if (generalRepeatingTasks != null) {
+            generalRepeatingTasks.cancel(true);
+            generalRepeatingTasks = null;
+        }
+        if (slotTimersTask != null) {
+            slotTimersTask.cancel(true);
+            slotTimersTask = null;
+        }
+        if (autoSaveTask != null) {
+            autoSaveTask.cancel(true);
+            autoSaveTask = null;
+        }
+        if (dataHandler != null) {
+            //the plugin is unregistered from the event bus when it is disabled, so
+            //onClientShutdown will no longer fire for it; store unsaved trades now
+            dataHandler.storeData();
+        }
+        if (masterPanel != null) {
+            masterPanel.dispose();
+        }
+
+        if (navButton != null) {
+            clientToolbar.removeNavigation(navButton);
+        }
+    }
+
+    //called when the X button on the client is pressed
+    @Subscribe(priority = 101)
+    public void onClientShutdown(ClientShutdown clientShutdownEvent) {
+        if (generalRepeatingTasks != null) {
+            generalRepeatingTasks.cancel(true);
+        }
+        if (slotTimersTask != null) {
+            slotTimersTask.cancel(true);
+            slotTimersTask = null;
+        }
+        if (dataHandler != null) {
+            dataHandler.storeData();
+        }
+        if (cacheUpdaterJob != null) cacheUpdaterJob.stop();
+        if (wikiDataFetcherJob != null) wikiDataFetcherJob.stop();
+    }
+
+    @Subscribe
+    public void onGameStateChanged(GameStateChanged event) {
+        if (event.getGameState() == GameState.LOGGED_IN) {
+            onLoggedInGameState();
+        } else if (event.getGameState() == GameState.LOGIN_SCREEN && previouslyLoggedIn) {
+            //this randomly fired at night hours after i had logged off...so i'm adding this guard here.
+            if (currentlyLoggedInAccount != null && client.getGameState() != GameState.LOGGED_IN) {
+                handleLogout();
+            }
+        }
+    }
+
+    /**
+     * Hopping between a hardcore world and a regular one doesn't log the account out, but the two have
+     * separate histories and markets. The client fires this when the hop starts, before the ge offers of
+     * the new world come in, so the account is logged out of the old history here; those offers are then
+     * queued until handleLogin has switched to the new world's history.
+     */
+    @Subscribe
+    public void onWorldChanged(WorldChanged event) {
+        if (currentlyLoggedInAccount == null) {
+            //not logged in yet, handleLogin picks the history and market of the world logged into
+            return;
+        }
+        if (isOnHardcoreWorld() != hardcoreDataLoaded) {
+            log.debug("hopped between a hardcore and a regular world, switching trade histories");
+            Safely.run("logging out before switching trade histories", this::handleLogout);
+            return;
+        }
+        WikiDataSource source = WikiDataSource.fromWorldType(client.getWorldType());
+        if (source != currentWikiDataSource) {
+            currentWikiDataSource = source;
+            if (wikiDataFetcherJob != null) {
+                wikiDataFetcherJob.onWorldSwitch(client.getWorldType());
+            }
+        }
+    }
+
+    private boolean isOnHardcoreWorld() {
+        return WikiDataSource.isHardcoreWorld(client.getWorldType());
+    }
+
+    private TradePersister createTradePersister(boolean hardcore) throws IOException {
+        Filepath directory = getPluginDirectory();
+        if (hardcore) {
+            directory = directory.joinSegment(HARDCORE_DATA_FOLDER);
+        }
+        TradePersister persister = new TradePersister(gson, directory);
+        persister.setupFlippingFolder();
+        return persister;
+    }
+
+    /**
+     * Stores the loaded history and replaces it with the one of the other folder (hardcore or regular),
+     * including the directory watched for changes made by other clients. Runs on the client thread, as
+     * loading account data uses the item manager.
+     */
+    private void switchTradeHistory(boolean hardcore) throws IOException {
+        log.info("switching to the {} trade history", hardcore ? "hardcore" : "regular");
+        TradePersister newPersister = createTradePersister(hardcore);
+        dataHandler.storeData();
+
+        boolean watchingDirectory = cacheUpdaterJob != null;
+        if (watchingDirectory) {
+            cacheUpdaterJob.stop();
+            cacheUpdaterJob = null;
+        }
+
+        tradePersister = newPersister;
+        hardcoreDataLoaded = hardcore;
+        dataHandler.thisClientLastStored = null;
+        dataHandler.loadData();
+        updateSinceLastItemAccountWideBuild = true;
+        updateSinceLastRecipeFlipGroupAccountWideBuild = true;
+        accountCurrentlyViewed = ACCOUNT_WIDE;
+        masterPanel.setupAccSelectorDropdown(new HashSet<>(dataHandler.getCurrentAccounts()));
+
+        if (watchingDirectory) {
+            startCacheUpdaterJob();
+        }
+    }
+
+    private void onLoggedInGameState() {
+        //keep scheduling this task until it returns true (when we have access to a display name)
+        clientThread.invokeLater(() ->
+        {
+            //we return true in this case as something went wrong and somehow the state isn't logged in, so we don't
+            //want to keep scheduling this task.
+            if (client.getGameState() != GameState.LOGGED_IN) {
+                return true;
+            }
+
+            final Player player = client.getLocalPlayer();
+
+            //player is null, so we can't get the display name so, return false, which will schedule
+            //the task on the client thread again.
+            if (player == null) {
+                return false;
+            }
+
+            final String name = player.getName();
+
+            if (name == null) {
+                return false;
+            }
+
+            if (name.equals("")) {
+                return false;
+            }
+            previouslyLoggedIn = true;
+
+            if (currentlyLoggedInAccount == null) {
+                Safely.run("handling login for " + name, () -> handleLogin(name));
+            }
+            //stops scheduling this task
+            return true;
+        });
+    }
+
+    public void handleLogin(String displayName) {
+        currentWikiDataSource = WikiDataSource.fromWorldType(client.getWorldType());
+        if (wikiDataFetcherJob != null) {
+            wikiDataFetcherJob.onWorldSwitch(client.getWorldType());
+        }
+        boolean hardcore = isOnHardcoreWorld();
+        if (hardcore != hardcoreDataLoaded) {
+            try {
+                switchTradeHistory(hardcore);
+            } catch (IOException | RuntimeException e) {
+                //recording these trades into the other world's history would mix the two economies
+                log.warn("couldn't switch to the {} trade history, not tracking this session",
+                    hardcore ? "hardcore" : "regular", e);
+                eventsReceivedBeforeFullLogin.clear();
+                return;
+            }
+        }
+        if (client.getVarbitValue(VarbitID.IRONMAN) != 0) {
+                log.debug("account is an ironman, not adding it to the cache");
+                return;
+            }
+
+        log.debug("{} has just logged in!", displayName);
+        if (!dataHandler.getCurrentAccounts().contains(displayName)) {
+            log.debug("data handler does not contain data for {}", displayName);
+            dataHandler.addAccount(displayName);
+            masterPanel.getAccountSelector().addItem(displayName);
+        }
+        //see documentation for AccountData.fixIncorrectItemNames
+        if (client.getWorldType().contains(WorldType.MEMBERS)) {
+            dataHandler.viewAccountData(displayName).fixIncorrectItemNames(itemManager);
+        }
+
+        loginTickCount = client.getTickCount();
+        currentlyLoggedInAccount = displayName;
+
+        //now that we have a display name we can process any events that we received before the display name
+        //was set.
+        eventsReceivedBeforeFullLogin.forEach(newOfferEventPipelineHandler::onNewOfferEvent);
+        eventsReceivedBeforeFullLogin.clear();
+
+        //the login flow runs on the game client thread, so the swing mutations below are bounced
+        //to the edt; setSelectedItem fires the listener that rebuilds the flipping/stats panels
+        accountCurrentlyViewed = displayName;
+        SwingUtilities.invokeLater(() ->
+        {
+            if (dataHandler.getCurrentAccounts().size() > 1) {
+                masterPanel.getAccountSelector().setVisible(true);
+            }
+            //this will cause changeView to be invoked which will cause a rebuildItemsDisplay of
+            //flipping and stats panel
+            masterPanel.getAccountSelector().setSelectedItem(displayName);
+        });
+
+        if (slotTimersTask == null && config.slotTimersEnabled()) {
+            log.debug("starting slot timers on login");
+            slotTimersTask = startSlotTimers();
+        }
+    }
+
+    public void handleLogout() {
+        log.debug("{} is logging out", currentlyLoggedInAccount);
+
+        dataHandler.getAccountData(currentlyLoggedInAccount).setLastSessionTimeUpdate(null);
+        dataHandler.storeData();
+
+        if (slotTimersTask != null && !slotTimersTask.isCancelled()) {
+            log.debug("cancelling slot timers task on logout");
+            slotTimersTask.cancel(true);
+        }
+        slotTimersTask = null;
+        currentlyLoggedInAccount = null;
+        masterPanel.revertToSafeDisplay();
+    }
+
+    /**
+     * Currently used for updating time sensitive displays such as the accumulated session time,
+     * how long ago an item was flipped, etc.
+     *
+     * @return a future object that can be used to cancel the tasks
+     */
+    public ScheduledFuture setupRepeatingTasks(int msStartDelay) {
+        return executor.scheduleAtFixedRate(() ->
+        {
+            try {
+                //every step below mutates swing components (labels, panels), so they must run on
+                //the edt. Mutating them from this scheduler thread races against the edt painting
+                //and rebuilding those same components and has deadlocked the client before, so
+                //they are batched into a single invokeLater per tick.
+                SwingUtilities.invokeLater(() ->
+                {
+                    flippingPanel.updateTimerDisplays();
+                    statPanel.updateTimeDisplay();
+                    updateSessionTime();
+                    if (config.autoSaveEnabled()) {
+                        statPanel.updateAutoSaveDisplay();
+                    }
+                });
+            } catch (ConcurrentModificationException e) {
+                log.warn("concurrent modification exception. This is fine, will just restart tasks after delay." +
+                        " Cancelling general repeating tasks and starting it again after 5000 ms delay");
+                generalRepeatingTasks.cancel(true);
+                generalRepeatingTasks = setupRepeatingTasks(5000);
+            } catch (Exception e) {
+                log.warn("unknown exception in repeating tasks, error = {}, will cancel and restart them after 5 sec delay", e);
+                generalRepeatingTasks.cancel(true);
+                generalRepeatingTasks = setupRepeatingTasks(5000);
+            }
+
+        }, msStartDelay, 1000, TimeUnit.MILLISECONDS);
+    }
+
+    /**
+     * This method is invoked every time the plugin receives a GrandExchangeOfferChanged event which is
+     * when the user set an offer, cancelled an offer, or when an offer was updated (items bought/sold partially
+     * or completely).
+     *
+     * @param offerChangedEvent the offer event that represents when an offer is updated
+     *                          (buying, selling, bought, sold, cancelled sell, or cancelled buy)
+     */
+    @Subscribe
+    public void onGrandExchangeOfferChanged(GrandExchangeOfferChanged offerChangedEvent) {
+        newOfferEventPipelineHandler.onGrandExchangeOfferChanged(offerChangedEvent);
+    }
+
+    public List<FlippingItem> getItemsForCurrentView() {
+        return accountCurrentlyViewed.equals(ACCOUNT_WIDE) ? createAccountWideFlippingItemList() : dataHandler.getAccountData(accountCurrentlyViewed).getTrades();
+    }
+
+    public List<FlippingItem> viewItemsForCurrentView() {
+        return accountCurrentlyViewed.equals(ACCOUNT_WIDE) ? createAccountWideFlippingItemList() : dataHandler.viewAccountData(accountCurrentlyViewed).getTrades();
+    }
+
+    public List<RecipeFlipGroup> viewRecipeFlipGroupsForCurrentView() {
+        return accountCurrentlyViewed.equals(ACCOUNT_WIDE) ? createAccountWideRecipeFlipGroupList() : dataHandler.viewAccountData(accountCurrentlyViewed).getRecipeFlipGroups();
+    }
+
+    public Duration viewAccumulatedTimeForCurrentView() {
+        if (accountCurrentlyViewed.equals(ACCOUNT_WIDE)) {
+            long millis = dataHandler.viewAllAccountData().stream().map(AccountData::getAccumulatedSessionTimeMillis).reduce(0L, (d1, d2) -> d1 + d2);
+            return Duration.of(millis, ChronoUnit.MILLIS);
+        } else {
+            long millis = dataHandler.viewAccountData(accountCurrentlyViewed).getAccumulatedSessionTimeMillis();
+            return Duration.of(millis, ChronoUnit.MILLIS);
+        }
+    }
+
+    public Instant viewStartOfSessionForCurrentView() {
+        if (accountCurrentlyViewed.equals(ACCOUNT_WIDE)) {
+            return startUpTime;
+        } else {
+            return dataHandler.viewAccountData(accountCurrentlyViewed).getSessionStartTime();
+        }
+    }
+
+    @Provides
+    FlippingConfig provideConfig(ConfigManager configManager) {
+        return configManager.getConfig(FlippingConfig.class);
+    }
+
+    public void truncateTradeList() {
+        if (accountCurrentlyViewed.equals(ACCOUNT_WIDE)) {
+            dataHandler.getAllAccountData().forEach(accountData -> flippingItemHandler.deleteRemovedItems(accountData.getTrades()));
+        } else {
+            flippingItemHandler.deleteRemovedItems(getItemsForCurrentView());
+        }
+    }
+
+    /**
+     * This method is invoked every time a user selects a username from the dropdown at the top of the
+     * panel. If the username selected does not exist in the cache, it uses loadTradeHistory to load it from
+     * disk and set the cache. Otherwise, it just reads what in the cache for that username. It updates the displays
+     * with the trades it either found in the cache or from disk.
+     *
+     * @param selectedName the username the user selected from the dropdown menu.
+     */
+    public void changeView(String selectedName) {
+        log.debug("changing view to {}", selectedName);
+        accountCurrentlyViewed = selectedName;
+        List<FlippingItem> itemsForCurrentView = viewItemsForCurrentView();
+        statPanel.resetPaginators();
+        flippingPanel.getPaginator().setPageNumber(1);
+        statPanel.rebuildItemsDisplay(itemsForCurrentView);
+        statPanel.rebuildRecipesDisplay(viewRecipeFlipGroupsForCurrentView());
+        flippingPanel.rebuild(itemsForCurrentView);
+    }
+
+    private void startJobs() {
+        startCacheUpdaterJob();
+
+        WikiDataFetcherJob.setRequestInterval(config.priceRefreshInterval());
+        wikiDataFetcherJob = new WikiDataFetcherJob(this, httpClient);
+        wikiDataFetcherJob.subscribe(this::onWikiFetch);
+        wikiDataFetcherJob.start();
+    }
+
+    private void startCacheUpdaterJob() {
+        cacheUpdaterJob = new CacheUpdaterJob(tradePersister.getDirectory(), executor);
+        cacheUpdaterJob.subscribe(this::onDirectoryUpdate);
+        cacheUpdaterJob.start();
+    }
+
+    private void onWikiFetch(WikiRequestWrapper wikiRequestWrapper, Instant timeOfRequestCompletion) {
+        lastWikiRequestWrapper = wikiRequestWrapper;
+        timeOfLastWikiRequest = timeOfRequestCompletion;
+        flippingPanel.onWikiRequest(wikiRequestWrapper, timeOfRequestCompletion);
+        slotStateDrawer.onWikiRequest(wikiRequestWrapper.getWikiRequest());
+        slotsPanel.onWikiRequest(wikiRequestWrapper.getWikiRequest());
+    }
+
+    /**
+     * This is a callback executed by the cacheUpdater when it notices the directory has changed. If the
+     * file changed belonged to a different acc than the currently logged in one, it updates the cache of that
+     * account to ensure this client has the most up to date data on each account. If the user is currently looking
+     * at the account that had its cache updated, a rebuildItemsDisplay takes place to display the most recent trade list.
+     *
+     * @param fileName name of the file which was modified.
+     */
+    public void onDirectoryUpdate(String fileName) {
+        if (!fileName.endsWith(".json") || fileName.endsWith(".backup.json") || fileName.endsWith(".special.json")) {
+            return;
+        }
+        String displayNameOfChangedAcc = fileName.substring(0, fileName.length() - ".json".length());
+
+        if (displayNameOfChangedAcc.equals(dataHandler.thisClientLastStored)) {
+            log.debug("not reloading data for {} into the cache as this client was the last one to store it", displayNameOfChangedAcc);
+            dataHandler.thisClientLastStored = null;
+            return;
+        }
+
+        if (fileName.equals("accountwide.json")) {
+            executor.schedule(Safely.safely("reloading accountwide data after a directory update",
+                dataHandler::loadAccountWideData), 1000, TimeUnit.MILLISECONDS);
+            return;
+        }
+
+        executor.schedule(() ->
+        {
+            //have to run on client thread cause loadAccount calls accountData.prepareForUse which uses the itemmanager
+            clientThread.invokeLater(() -> {
+                log.debug("second has passed, updating cache for {}", displayNameOfChangedAcc);
+                Safely.run("loading data for " + displayNameOfChangedAcc, () -> dataHandler.loadAccountData(displayNameOfChangedAcc));
+                if (!masterPanel.getViewSelectorItems().contains(displayNameOfChangedAcc)) {
+                    masterPanel.getAccountSelector().addItem(displayNameOfChangedAcc);
+                }
+
+                if (dataHandler.getCurrentAccounts().size() > 1) {
+                    masterPanel.getAccountSelector().setVisible(true);
+                }
+
+                updateSinceLastItemAccountWideBuild = true;
+
+                //rebuildItemsDisplay if you are currently looking at the account who's cache just got updated or the account wide view.
+                if (accountCurrentlyViewed.equals(ACCOUNT_WIDE) || accountCurrentlyViewed.equals(displayNameOfChangedAcc)) {
+                    Safely.run("rebuilding panels after updating the cache for " + displayNameOfChangedAcc, () -> {
+                        List<FlippingItem> tradesForCurrentView = viewItemsForCurrentView();
+                        flippingPanel.rebuild(tradesForCurrentView);
+                        statPanel.rebuildItemsDisplay(tradesForCurrentView);
+                        statPanel.rebuildRecipesDisplay(viewRecipeFlipGroupsForCurrentView());
+                    });
+                }
+            });
+        }, 1000, TimeUnit.MILLISECONDS);
+    }
+
+    //TODO this caching logic can be generalized and put into another component. There are also a bunch of
+    //other places where I want to cache things.
+    private List<RecipeFlipGroup> createAccountWideRecipeFlipGroupList() {
+        if (!updateSinceLastRecipeFlipGroupAccountWideBuild) {
+            return prevBuildAccountWideRecipeFlipGroup;
+        }
+        if (dataHandler.getCurrentAccounts().size() == 0) {
+            return new ArrayList<>();
+        }
+        updateSinceLastRecipeFlipGroupAccountWideBuild = false;
+        prevBuildAccountWideRecipeFlipGroup = recipeHandler.createAccountWideRecipeFlipGroupList(dataHandler.viewAllAccountData());
+        return prevBuildAccountWideRecipeFlipGroup;
+    }
+
+    private List<FlippingItem> createAccountWideFlippingItemList() {
+        //since this is an expensive operation, cache its results and only recompute it if there has been an update
+        //to one of the account's tradelists, (updateSinceLastAccountWideBuild is set in onGrandExchangeOfferChanged)
+        if (!updateSinceLastItemAccountWideBuild) {
+            return prevBuiltAccountWideItemList;
+        }
+
+        if (dataHandler.getCurrentAccounts().size() == 0) {
+            return new ArrayList<>();
+        }
+
+        updateSinceLastItemAccountWideBuild = false;
+        prevBuiltAccountWideItemList = flippingItemHandler.createAccountWideFlippingItemList(dataHandler.viewAllAccountData());;
+        return prevBuiltAccountWideItemList;
+    }
+
+    public List<FlippingItem> sortItems(List<FlippingItem> items, SORT sort, Instant startOfInterval) {
+        return sortItems(items, sort, TimeRange.from(startOfInterval));
+    }
+
+    public List<FlippingItem> sortItems(List<FlippingItem> items, SORT sort, TimeRange range) {
+        return flippingItemHandler.sortItems(items, sort, range);
+    }
+
+    public List<RecipeFlipGroup> sortRecipeFlipGroups(List<RecipeFlipGroup> recipeFlipGroups, SORT sort,
+                                                      Instant startOfInterval) {
+        return sortRecipeFlipGroups(recipeFlipGroups, sort, TimeRange.from(startOfInterval));
+    }
+
+    public List<RecipeFlipGroup> sortRecipeFlipGroups(List<RecipeFlipGroup> recipeFlipGroups, SORT sort,
+                                                      TimeRange range) {
+        return recipeHandler.sortRecipeFlipGroups(recipeFlipGroups, sort, range);
+    }
+
+    /**
+     * Decides whether the user is currently flipping or not. To be flipping a user has to be logged in
+     * and have at least one incomplete offer in the GE
+     *
+     * @return whether the user if currently flipping or not
+     */
+    private boolean currentlyFlipping() {
+        if (currentlyLoggedInAccount == null) {
+            return false;
+        }
+
+        Collection<OfferEvent> lastOffers = dataHandler.viewAccountData(currentlyLoggedInAccount).getLastOffers().values();
+        return lastOffers.stream().anyMatch(offerInfo -> !offerInfo.isComplete());
+    }
+
+    /**
+     * Calculates and updates the session time display in the statistics tab when a user is viewing
+     * the "Session" time interval.
+     */
+    private void updateSessionTime() {
+        if (!currentlyFlipping()) {
+            handleNotFlipping();
+            return;
+        }
+
+        updateActiveFlippingSessionTime();
+    }
+
+    private void handleNotFlipping() {
+        if (currentlyLoggedInAccount == null) {
+            return;
+        }
+        dataHandler.getAccountData(currentlyLoggedInAccount).setLastSessionTimeUpdate(null);
+    }
+
+    private void updateActiveFlippingSessionTime() {
+        AccountData account = dataHandler.viewAccountData(currentlyLoggedInAccount);
+        Instant lastUpdate = account.getLastSessionTimeUpdate();
+
+        if (lastUpdate == null) {
+            lastUpdate = Instant.now();
+        }
+
+        long additionalTime = Duration.between(lastUpdate, Instant.now()).toMillis();
+        long newTotalTime = account.getAccumulatedSessionTimeMillis() + additionalTime;
+
+        dataHandler.getAccountData(currentlyLoggedInAccount).setAccumulatedSessionTimeMillis(newTotalTime);
+        dataHandler.getAccountData(currentlyLoggedInAccount).setLastSessionTimeUpdate(Instant.now());
+
+        if (shouldUpdateSessionTimeDisplay()) {
+            statPanel.updateSessionTimeDisplay(viewAccumulatedTimeForCurrentView());
+        }
+    }
+
+    private boolean shouldUpdateSessionTimeDisplay() {
+        return accountCurrentlyViewed.equals(ACCOUNT_WIDE)
+            || accountCurrentlyViewed.equals(currentlyLoggedInAccount);
+    }
+
+    /**
+     * What hands the slot widgets on the screen to the SlotStateDrawer. This is called by
+     * the GameUiChangesHandler in response to the appropriate UI changes that cause the
+     * slot widgets to appear/get rebuilt.
+     */
+    public void setWidgetsOnSlotStateDrawer() {
+        Widget slotWidgets = client.getWidget(InterfaceID.GeOffers.INDEX);
+        if (slotWidgets != null) {
+            slotStateDrawer.setSlotWidgets(slotWidgets.getStaticChildren());
+        }
+    }
+
+    public void setWidgetsOnSlotTimers() {
+        if (currentlyLoggedInAccount == null) {
+            return;
+        }
+        AccountData accountData = dataHandler.viewAccountData(currentlyLoggedInAccount);
+        if (accountData == null || accountData.getSlotTimers() == null) {
+            return;
+        }
+
+        Widget geOfferSlots = client.getWidget(InterfaceID.GeOffers.INDEX);
+        if (geOfferSlots == null) {
+            return;
+        }
+
+        Widget[] staticChildren = geOfferSlots.getStaticChildren();
+        if (staticChildren == null || staticChildren.length < 9) {
+            return;
+        }
+
+        for (int slotIndex = 0; slotIndex < 8; slotIndex++) {
+            SlotActivityTimer timer = accountData.getSlotTimers().get(slotIndex);
+            if (timer == null) {
+                continue;
+            }
+
+            // We add one to the index, as the first widget is the text above the offer slots
+            Widget offerSlot = staticChildren[slotIndex + 1];
+            if (offerSlot == null) {
+                continue;
+            }
+
+            timer.setWidget(offerSlot);
+            clientThread.invokeLater(timer::updateTimerDisplay);
+        }
+    }
+
+    public void setFavoriteOnAllAccounts(FlippingItem item, boolean favoriteStatus) {
+        for (String accountName : dataHandler.getCurrentAccounts()) {
+            AccountData account = dataHandler.viewAccountData(accountName);
+            account.
+                    getTrades().
+                    stream().
+                    filter(accountItem -> accountItem.getItemId() == item.getItemId()).
+                    findFirst().
+                    ifPresent(accountItem -> {
+                        accountItem.setFavorite(favoriteStatus);
+                        markAccountTradesAsHavingChanged(accountName);
+                    });
+        }
+    }
+
+    public void setFavoriteCodeOnAllAccounts(FlippingItem item, String favoriteCode) {
+        for (String accountName : dataHandler.getCurrentAccounts()) {
+            AccountData account = dataHandler.viewAccountData(accountName);
+            account.
+                    getTrades().
+                    stream().
+                    filter(accountItem -> accountItem.getItemId() == item.getItemId()).
+                    findFirst().
+                    ifPresent(accountItem -> {
+                        accountItem.setFavoriteCode(favoriteCode);
+                        markAccountTradesAsHavingChanged(accountName);
+                    });
+        }
+    }
+
+    public void addSelectedGeTabOffers(List<OfferEvent> selectedOffers) {
+        for (OfferEvent offerEvent : selectedOffers) {
+            addSelectedGeTabOffer(offerEvent);
+        }
+
+        //have to add a delay before rebuilding as item limit and name may not have been set yet in addSelectedGeTabOffer due to
+        //clientThread being async and not offering a future to wait on when you submit a runnable...
+        executor.schedule(() -> {
+            flippingPanel.rebuild(viewItemsForCurrentView());
+            statPanel.rebuildItemsDisplay(viewItemsForCurrentView());
+        }, 500, TimeUnit.MILLISECONDS);
+    }
+
+    private void addSelectedGeTabOffer(OfferEvent selectedOffer) {
+        if (currentlyLoggedInAccount == null) {
+            return;
+        }
+        int tradeItemId = selectedOffer.getItemId();
+        FlippingItem newItem = new FlippingItem(tradeItemId, "", -1, currentlyLoggedInAccount);
+        FlippingItem item = dataHandler.getAccountData(currentlyLoggedInAccount).findOrAddItem(tradeItemId, () -> newItem);
+        item.updateHistory(selectedOffer);
+        item.updateLatestProperties(selectedOffer);
+        //incase it was set to false before
+        item.setValidFlippingPanelItem(true);
+
+        if (item == newItem) {
+            //itemmanager can only be used on the client thread, so the name and limit are filled in later. The item
+            //itself is added right away (atomically, see AccountData.findOrAddItem) so that multiple offers for the
+            //same item, or a GE event arriving on the client thread meanwhile, don't create multiple of them.
+            clientThread.invokeLater(() -> {
+                String itemName = itemManager.getItemComposition(tradeItemId).getName();
+                ItemStats itemStats = itemManager.getItemStats(tradeItemId);
+                int geLimit = itemStats != null ? itemStats.getGeLimit() : 0;
+                item.setItemName(itemName);
+                item.setTotalGELimit(geLimit);
+            });
+        }
+    }
+
+    public void showGeHistoryTabPanel() {
+        clientThread.invokeLater(() -> {
+            Widget[] geHistoryTabWidgets = client.getWidget(InterfaceID.GeHistory.LIST).getDynamicChildren();
+            List<OfferEvent> offerEvents = GeHistoryTabExtractor.convertWidgetsToOfferEvents(geHistoryTabWidgets);
+            List<List<OfferEvent>> matchingOffers = new ArrayList<>();
+            offerEvents.forEach(o -> {
+                o.setItemName(itemManager.getItemComposition(o.getItemId()).getName());
+                o.setMadeBy(getCurrentlyLoggedInAccount());
+                matchingOffers.add(findOfferMatches(o, 5));
+            });
+            geHistoryTabPanel.rebuild(offerEvents, matchingOffers, geHistoryTabWidgets, false);
+            masterPanel.showView("ge history");
+        });
+    }
+
+    public List<OfferEvent> findOfferMatches(OfferEvent offerEvent, int limit) {
+        Optional<FlippingItem> flippingItem = dataHandler.getAccountData(currentlyLoggedInAccount).getTrades().stream().filter(item -> item.getItemId() == offerEvent.getItemId()).findFirst();
+        if (!flippingItem.isPresent()) {
+            return new ArrayList<>();
+        }
+        return flippingItem.get().getOfferMatches(offerEvent, limit);
+    }
+
+    public Font getFont() {
+        return FontManager.getRunescapeSmallFont();
+    }
+
+    /**
+     * Used by the stats panel to invalidate all offers for a certain interval when a user hits the reset button.
+     */
+    public void deleteOffers(Instant startOfInterval) {
+        deleteOffers(TimeRange.from(startOfInterval));
+    }
+
+    /**
+     * Used by the stats panel to invalidate all offers for a certain range when a user hits the reset button.
+     */
+    public void deleteOffers(TimeRange range) {
+        if (accountCurrentlyViewed.equals(ACCOUNT_WIDE)) {
+            for (AccountData accountData : dataHandler.getAllAccountData()) {
+                accountData.getTrades().forEach(item -> {
+                    deleteOffers(item.getIntervalHistory(range), item, range);
+                });
+            }
+        } else {
+            getItemsForCurrentView().forEach(item -> {
+                deleteOffers(item.getIntervalHistory(range), item, range);
+            });
+        }
+
+        updateSinceLastItemAccountWideBuild = true;
+        updateSinceLastRecipeFlipGroupAccountWideBuild = true;
+        truncateTradeList();
+    }
+
+    public void deleteOffers(List<OfferEvent> offers, FlippingItem item) {
+        deleteOffers(offers, viewRecipeFlipGroupsForCurrentView(), item);
+    }
+
+    private void deleteOffers(List<OfferEvent> offers, FlippingItem item, TimeRange range) {
+        deleteOffers(offers, viewRecipeFlipGroupsForCurrentView(), item, range);
+    }
+
+    private void deleteOffers(List<OfferEvent> offers, List<RecipeFlipGroup> recipeFlipGroups, FlippingItem item) {
+        deleteOffers(offers, recipeFlipGroups, item, TimeRange.ALL);
+    }
+
+    private void deleteOffers(List<OfferEvent> offers, List<RecipeFlipGroup> recipeFlipGroups, FlippingItem item,
+                              TimeRange range) {
+        item.deleteOffers(offers);
+        recipeHandler.deleteInvalidRecipeFlips(offers, recipeFlipGroups, range);
+        markAccountTradesAsHavingChanged(accountCurrentlyViewed);
+        updateSinceLastItemAccountWideBuild = true;
+        updateSinceLastRecipeFlipGroupAccountWideBuild = true;
+    }
+
+    /**
+     * Used by the flipping panel to hide all items (set the validfFippingItem property to false) when a user hits the
+     * reset button
+     */
+    public void setAllFlippingItemsAsHidden() {
+        if (accountCurrentlyViewed.equals(ACCOUNT_WIDE)) {
+            for (AccountData accountData : dataHandler.getAllAccountData()) {
+                accountData.getTrades().forEach(item -> item.setValidFlippingPanelItem(false));
+            }
+        } else {
+            getItemsForCurrentView().forEach(flippingItem -> flippingItem.setValidFlippingPanelItem(false));
+        }
+        updateSinceLastItemAccountWideBuild = true;
+        truncateTradeList();
+    }
+
+    public void exportToCsv(Filepath parentDirectory, Instant startOfInterval, String startOfIntervalName) throws IOException {
+        exportToCsv(parentDirectory, TimeRange.from(startOfInterval), startOfIntervalName);
+    }
+
+    public void exportToCsv(Filepath parentDirectory, TimeRange range, String intervalName) throws IOException {
+        if (parentDirectory.equals(tradePersister.getDirectory())) {
+            throw new RuntimeException("Cannot save csv file in the flipping directory, pick another directory");
+        }
+        //create new flipping item list with only history from that interval
+        List<FlippingItem> items = new ArrayList<>();
+        for (FlippingItem item : viewItemsForCurrentView()) {
+            List<OfferEvent> offersInInterval = item.getIntervalHistory(range);
+            if (offersInInterval.isEmpty()) {
+                continue;
+            }
+            FlippingItem itemWithOnlySelectedIntervalHistory = new FlippingItem(item.getItemId(), item.getItemName(), item.getTotalGELimit(), item.getFlippedBy());
+            itemWithOnlySelectedIntervalHistory.getHistory().setCompressedOfferEvents(offersInInterval);
+            items.add(itemWithOnlySelectedIntervalHistory);
+        }
+
+        TradePersister.exportToCsv(parentDirectory.joinSegment(accountCurrentlyViewed + ".csv"), items, intervalName);
+    }
+
+    public long calculateOptionValue(Option option) throws InvalidOptionException {
+        return optionHandler.calculateOptionValue(option, gameUiChangesHandler.highlightedItem, gameUiChangesHandler.highlightedItemId);
+    }
+
+    public void markAccountTradesAsHavingChanged(String displayName) {
+        dataHandler.markDataAsHavingChanged(displayName);
+    }
+
+    public Set<String> getCurrentDisplayNames() {
+        return dataHandler.getCurrentAccounts();
+    }
+
+    private KeyListener offerEditorKeyListener() {
+        return new KeyListener() {
+            @Override
+            public void keyTyped(KeyEvent e) {
+
+            }
+
+            @Override
+            public void keyPressed(KeyEvent e) {
+                if (gameUiChangesHandler.quantityOrPriceChatboxOpen && gameUiChangesHandler.highlightedItem.isPresent()) {
+                    String keyPressed = KeyEvent.getKeyText(e.getKeyCode()).toLowerCase();
+                    if (flippingPanel.getOfferEditorContainerPanel() == null) {
+                        return;
+                    }
+                    boolean currentlyViewingQuantityEditor = flippingPanel.getOfferEditorContainerPanel().currentlyViewingQuantityEditor();
+
+                    Optional<Option> optionExercised = dataHandler.viewAccountWideData().getOptions().stream().filter(option -> option.isQuantityOption() == currentlyViewingQuantityEditor && option.getKey().equals(keyPressed)).findFirst();
+
+                    optionExercised.ifPresent(option -> clientThread.invoke(() -> {
+                        try {
+                            long optionValue = calculateOptionValue(option);
+                            client.getWidget(InterfaceID.Chatbox.MES_TEXT2).setText(optionValue + "*");
+                            client.setVarcStrValue(VarClientStr.INPUT_TEXT, String.valueOf(optionValue));
+                            flippingPanel.getOfferEditorContainerPanel().highlightPressedOption(keyPressed);
+                            e.consume();
+                        } catch (InvalidOptionException ex) {
+                            //ignore
+                        } catch (Exception ex) {
+                            log.warn("exception during key press for offer editor", ex);
+                        }
+                    }));
+                }
+            }
+
+            @Override
+            public void keyReleased(KeyEvent e) {
+
+            }
+        };
+    }
+
+    public void deleteAccount(String displayName) {
+        dataHandler.deleteAccount(displayName);
+        if (accountCurrentlyViewed.equals(displayName)) {
+            masterPanel.getAccountSelector().setSelectedItem(dataHandler.getCurrentAccounts().toArray()[0]);
+        }
+        if (dataHandler.getCurrentAccounts().size() < 2) {
+            masterPanel.getAccountSelector().setVisible(false);
+        }
+        masterPanel.getAccountSelector().removeItem(displayName);
+    }
+
+    private ScheduledFuture startSlotTimers() {
+        //wrapped so an exception (such as the account data not being loaded) doesn't silently cancel
+        //the timer task forever; scheduled tasks stop repeating when they throw
+        return executor.scheduleAtFixedRate(Safely.safely("updating slot timers", () ->
+                dataHandler.viewAccountData(currentlyLoggedInAccount).getSlotTimers().forEach(slotWidgetTimer ->
+                        clientThread.invokeLater(() -> {
+                            try {
+                                slotsPanel.updateTimerDisplays(slotWidgetTimer.getSlotIndex(), slotWidgetTimer.createFormattedTimeString());
+                                slotWidgetTimer.updateTimerDisplay();
+                            } catch (Exception e) {
+                                log.error("exception when trying to update timer", e);
+                            }
+                        }))), 1000, 1000, TimeUnit.MILLISECONDS);
+    }
+
+    private ScheduledFuture startAutoSave() {
+        int intervalMinutes = config.autoSaveInterval();
+        log.debug("Starting auto-save task with interval of {} minutes", intervalMinutes);
+        nextScheduledAutoSave = Instant.now().plus(intervalMinutes, ChronoUnit.MINUTES);
+        return executor.scheduleAtFixedRate(() -> {
+            try {
+                log.debug("Auto-save executing");
+                dataHandler.storeData();
+                nextScheduledAutoSave = Instant.now().plus(config.autoSaveInterval(), ChronoUnit.MINUTES);
+                SwingUtilities.invokeLater(() -> statPanel.updateAutoSaveDisplay());
+            } catch (Exception e) {
+                log.error("Exception during auto-save", e);
+            }
+        }, intervalMinutes, intervalMinutes, TimeUnit.MINUTES);
+    }
+
+    //see RecipeHandler.getItemsInRecipe
+    public Map<Integer, Optional<FlippingItem>> getItemsInRecipe(Recipe recipe) {
+        return recipeHandler.getItemsInRecipe(recipe, getItemsForCurrentView());
+    }
+    //see RecipeHandler.getApplicableRecipes
+    public List<Recipe> getApplicableRecipes(int parentId, boolean isBuy) {
+        return recipeHandler.getApplicableRecipes(parentId, isBuy);
+    }
+    //see RecipeHandler.getTargetValuesForMaxRecipeCount
+    public Map<Integer, Integer> getTargetValuesForMaxRecipeCount(Recipe recipe, Map<Integer, List<PartialOffer>> itemIdToPartialOffers, boolean useRemainingOffer) {
+        return recipeHandler.getTargetValuesForMaxRecipeCount(recipe, itemIdToPartialOffers, useRemainingOffer);
+    }
+    //see RecipeHandler.getItemIdToMaxRecipesThatCanBeMade
+    public Map<Integer, Integer> getItemIdToMaxRecipesThatCanBeMade(Recipe recipe, Map<Integer, List<PartialOffer>> itemIdToPartialOffers, boolean useRemainingOffer) {
+        return recipeHandler.getItemIdToMaxRecipesThatCanBeMade(recipe, itemIdToPartialOffers, useRemainingOffer);
+    }
+    public Map<String, PartialOffer> getOfferIdToPartialOffer(int itemId) {
+        return recipeHandler.getOfferIdToPartialOffer(viewRecipeFlipGroupsForCurrentView(), itemId);
+    }
+    public void addRecipeFlip(RecipeFlip recipeFlip, Recipe recipe) {
+        AccountData account = dataHandler.getAccountData(accountCurrentlyViewed);
+        recipeHandler.addRecipeFlip(account.getRecipeFlipGroups(), recipeFlip, recipe);
+        updateSinceLastRecipeFlipGroupAccountWideBuild = true;
+    }
+
+    /**
+     * Adds the dummy item that was favorited to the trades list. Dummy items are created for display purposes
+     * when items are searched for/highlighted but they don't actually exist in history. However, if a user then
+     * favorites it, we need to add it to the history.
+     */
+    public void addFavoritedItem(FlippingItem flippingItem) {
+        if (accountCurrentlyViewed.equals(FlippingPlugin.ACCOUNT_WIDE)) {
+            for (String accountName : dataHandler.getCurrentAccounts()) {
+                addFavoritedItem(flippingItem, accountName);
+            }
+        }
+        else {
+            addFavoritedItem(flippingItem, accountCurrentlyViewed);
+        }
+    }
+
+    private void addFavoritedItem(FlippingItem flippingItem, String accountName) {
+        List<FlippingItem> items = dataHandler.getAccountData(accountName).getTrades();
+        Optional<FlippingItem> existingItem = items.stream().filter(item -> item.getItemId() == flippingItem.getItemId()).findFirst();
+        if (existingItem.isPresent()) {
+            existingItem.get().setFavorite(true);
+        }
+        else {
+            flippingItem.setFlippedBy(accountName);
+            items.add(0, flippingItem);
+            markAccountTradesAsHavingChanged(accountName);
+            updateSinceLastItemAccountWideBuild = true;
+        }
+    }
+
+    public void toggleEnhancedSlots(boolean shouldEnhance) {
+        dataHandler.getAccountWideData().setEnhancedSlots(shouldEnhance);
+        dataHandler.markDataAsHavingChanged(FlippingPlugin.ACCOUNT_WIDE);
+        if (shouldEnhance) {
+            slotStateDrawer.refreshSlotVisuals();
+        }
+        else {
+            getClientThread().invokeLater(() -> slotStateDrawer.resetAllSlots());
+        }
+    }
+
+    public boolean shouldEnhanceSlots() {
+        AccountWideData accountWideData = dataHandler.viewAccountWideData();
+        return accountWideData != null && accountWideData.isEnhancedSlots();
+    }
+
+    @Subscribe
+    public void onGrandExchangeSearched(GrandExchangeSearched event) {
+        final String input = client.getVarcStrValue(VarClientStr.INPUT_TEXT);
+        //accounts the plugin does not track (ironmen, seasonal worlds) have no logged in account or trade
+        //history, so there are no favorites to look up and the regular GE search should run
+        AccountData accountData = currentlyLoggedInAccount == null ? null : dataHandler.viewAccountData(currentlyLoggedInAccount);
+        if (input == null || accountData == null) {
+            return;
+        }
+        Set<Integer> ids = accountData.
+                getTrades()
+                .stream()
+                .filter(item -> item.isFavorite() && input.equals(item.getFavoriteCode()))
+                .map(FlippingItem::getItemId)
+                .collect(Collectors.toSet());
+
+        if (ids.isEmpty()) {
+            return;
+        }
+
+        client.setGeSearchResultIndex(0);
+        client.setGeSearchResultCount(ids.size());
+        client.setGeSearchResultIds(Shorts.toArray(ids));
+        event.consume();
+    }
+    @Subscribe
+    public void onConfigChanged(ConfigChanged event) {
+        if (!event.getGroup().equals(CONFIG_GROUP)) {
+            return;
+        }
+
+        if ("priceRefreshInterval".equals(event.getKey())) {
+            WikiDataFetcherJob.setRequestInterval(config.priceRefreshInterval());
+        }
+        handleSlotTimersConfigChange(event);
+        handleSlotBordersConfigChange(event);
+        handleAutoSaveConfigChange(event);
+
+        statPanel.rebuildItemsDisplay(viewItemsForCurrentView());
+        flippingPanel.rebuild(viewItemsForCurrentView());
+    }
+
+    private void handleSlotTimersConfigChange(ConfigChanged event) {
+        if (!event.getKey().equals("slotTimersEnabled")) {
+            return;
+        }
+
+        if (config.slotTimersEnabled()) {
+            slotTimersTask = startSlotTimers();
+            return;
+        }
+
+        if (slotTimersTask != null) {
+            slotTimersTask.cancel(true);
+        }
+        dataHandler.viewAccountData(currentlyLoggedInAccount).getSlotTimers().forEach(SlotActivityTimer::resetToDefault);
+    }
+
+    private void handleSlotBordersConfigChange(ConfigChanged event) {
+        if (!event.getKey().equals("slotBordersEnabled")) {
+            return;
+        }
+
+        //redraws every slot, reverting to the default border sprites when the toggle
+        //is off and reapplying the state colors when it is on
+        slotStateDrawer.refreshSlotVisuals();
+    }
+
+    private void handleAutoSaveConfigChange(ConfigChanged event) {
+        String eventKey = event.getKey();
+        if (!AUTO_SAVE_CONFIG_KEYS.contains(eventKey)) {
+            return;
+        }
+
+        if (AUTO_SAVE_TASK_KEYS.contains(eventKey)) {
+            cancelAutoSaveTask();
+
+            if (config.autoSaveEnabled()) {
+                autoSaveTask = startAutoSave();
+            }
+        }
+
+        SwingUtilities.invokeLater(() -> statPanel.updateAutoSaveDisplay());
+    }
+
+    private void cancelAutoSaveTask() {
+        if (autoSaveTask == null) {
+            return;
+        }
+        autoSaveTask.cancel(true);
+        autoSaveTask = null;
+        nextScheduledAutoSave = null;
+    }
+}
