@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>07Flipper prices</title>
-<meta name="description" content="Live Old School RuneScape Grand Exchange prices from the OSRS Wiki, refreshed every minute. Search any item, see its margin after tax, buy limit and volume, and chart its price history.">
+<meta name="description" content="Live Old School RuneScape Grand Exchange prices from the OSRS Wiki, refreshed every minute. Search any of 4,600+ items, see its margin after tax, buy limit and volume, chart its price history, and browse the best margins, most traded and most expensive items.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@500;700&family=Rubik:wght@400;500;600&display=swap" rel="stylesheet">
@@ -182,9 +182,10 @@ footer p{margin:4px 0}
             <option value="risers">Rising vs hourly average</option>
             <option value="fallers">Falling vs hourly average</option>
             <option value="profit">Most profit per limit</option>
+            <option value="expensive">Most expensive</option>
           </select>
         </label>
-        <label>Min volume per hour <input id="minvol" type="number" min="0" step="10" value="50" inputmode="numeric"></label>
+        <label>Min volume per hour <input id="minvol" type="number" min="0" step="10" value="0" inputmode="numeric"></label>
         <label><input id="f2p" type="checkbox"> Free-to-play only</label>
       </div>
     </div>
@@ -250,7 +251,7 @@ const S = {
   lastOk: null, failing: false, nextAt: 0,
   sel: null, period: store.get('period', '24h'), series: null, seriesKey: '',
   watch: store.get('watch', []), recent: store.get('recent', []),
-  view: store.get('view', 'margin'), minvol: store.get('minvol', 50), f2p: store.get('f2p', false),
+  view: store.get('view', 'margin'), minvols: store.get('minvols', {}), f2p: store.get('f2p', false),
   sort: null, page: 0, hits: [], hi: -1
 };
 
@@ -531,11 +532,15 @@ const COLS = [
   ['name', 'Item'], ['buy', 'Buy'], ['sell', 'Sell'], ['margin', 'Margin'], ['roi', 'ROI'],
   ['vol', 'Vol / hour'], ['limit', 'Limit'], ['limitProfit', 'Profit / limit'], ['change', 'vs hour avg']
 ];
-const VIEW_SORT = { margin: ['margin', -1], volume: ['vol', -1], risers: ['change', -1], fallers: ['change', 1], profit: ['limitProfit', -1] };
+const VIEW_SORT = { margin: ['margin', -1], volume: ['vol', -1], risers: ['change', -1], fallers: ['change', 1], profit: ['limitProfit', -1], expensive: ['buy', -1] };
+//each view keeps its own minimum volume: margin views hide items that barely trade, "Most expensive" shows everything
+const MINVOL_DEFAULT = { margin: 50, profit: 50, risers: 50, fallers: 50, volume: 0, expensive: 0 };
+const minvol = () => S.minvols[S.view] ?? MINVOL_DEFAULT[S.view] ?? 0;
 function drawTable() {
   if (!S.items.length) return;
   const [key, dir] = S.sort || VIEW_SORT[S.view];
-  let rows = S.items.map(row).filter(r => r.buy && r.sell && r.vol >= S.minvol && (!S.f2p || !r.it.members));
+  const mv = minvol();
+  let rows = S.items.map(row).filter(r => r.buy && r.sell && r.vol >= mv && (!S.f2p || !r.it.members));
   if (S.view === 'margin' || S.view === 'profit') rows = rows.filter(r => r.margin > 0);
   const val = r => key === 'name' ? r.it.name : key === 'limit' ? (r.it.limit || 0) : r[key];
   rows.sort((a, b) => {
@@ -604,8 +609,8 @@ $('thead').addEventListener('click', e => {
   S.sort = [b.dataset.k, b.dataset.k === k ? -d : (b.dataset.k === 'name' ? 1 : -1)];
   S.page = 0; drawTable();
 });
-$('view').addEventListener('change', e => { S.view = e.target.value; S.sort = null; S.page = 0; store.set('view', S.view); drawTable(); });
-$('minvol').addEventListener('input', e => { S.minvol = Math.max(0, +e.target.value || 0); S.page = 0; store.set('minvol', S.minvol); drawTable(); });
+$('view').addEventListener('change', e => { S.view = e.target.value; S.sort = null; S.page = 0; store.set('view', S.view); $('minvol').value = minvol(); drawTable(); });
+$('minvol').addEventListener('input', e => { S.minvols[S.view] = Math.max(0, +e.target.value || 0); S.page = 0; store.set('minvols', S.minvols); drawTable(); });
 $('f2p').addEventListener('change', e => { S.f2p = e.target.checked; S.page = 0; store.set('f2p', S.f2p); drawTable(); });
 $('prev').addEventListener('click', () => { S.page--; drawTable(); });
 $('next').addEventListener('click', () => { S.page++; drawTable(); });
@@ -621,7 +626,11 @@ addEventListener('hashchange', () => { const m = location.hash.match(/^#item-(\d
 
 /* ---------- start ---------- */
 async function start() {
-  $('market').value = S.market; $('view').value = S.view; $('minvol').value = S.minvol; $('f2p').checked = S.f2p;
+  //an earlier version kept one minimum volume for every view; carry it over to the margin view
+  const oldMin = store.get('minvol', null);
+  if (oldMin != null && S.minvols.margin == null) { S.minvols.margin = oldMin; store.set('minvols', S.minvols); }
+  if (!(S.view in VIEW_SORT)) S.view = 'margin';
+  $('market').value = S.market; $('view').value = S.view; $('minvol').value = minvol(); $('f2p').checked = S.f2p;
   setInterval(drawStatus, 1000);
   for (let tries = 0; ; tries++) {
     try { await loadItems(); break; }
