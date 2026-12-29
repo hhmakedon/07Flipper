@@ -4,6 +4,8 @@ A RuneLite plugin for Grand Exchange flipping, with **live prices that refresh e
 
 07Flipper is a fork of [Flipping Utilities](https://github.com/Flipping-Utilities/rl-plugin) (BSD 2-Clause). It keeps everything that runs inside your RuneLite client and removes the parts that need a paid backend.
 
+**Live prices in your browser:** https://hhmakedon.github.io/07Flipper/ lets you search any item and see its live buy/sell prices, margin after tax, volume and price chart. It works on your phone too. The page fetches straight from the OSRS Wiki and refreshes every minute. Its source is [docs/index.html](docs/index.html).
+
 ## Where the live data comes from
 
 | Data | Source | Refresh | Cost |

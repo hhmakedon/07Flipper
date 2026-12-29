@@ -1,0 +1,644 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>07Flipper prices</title>
+<meta name="description" content="Live Old School RuneScape Grand Exchange prices from the OSRS Wiki, refreshed every minute. Search any item, see its margin after tax, buy limit and volume, and chart its price history.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@500;700&family=Rubik:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#f3ecdd,#17130d);--panel:light-dark(#fffbf2,#241e15);--line:light-dark(#e2d6bd,#3a3124);
+--ink:light-dark(#24190d,#f2e8d2);--soft:light-dark(#6e5f4a,#b3a487);
+--band:#3a2e1d;--band2:#2c2315;--gold:#ffcf3f;
+--buy:light-dark(#d36f00,#ff9f33);--sell:light-dark(#2563a8,#6eaaff);
+--up:light-dark(#1f7a33,#5fcf78);--down:light-dark(#c0332b,#ff6b60)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.5 Rubik,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Pixelify Sans",Rubik,sans-serif;font-weight:700;line-height:1.05;margin:0}
+a{color:inherit}
+button,select,input{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+.wrap{max-width:1240px;margin:0 auto;padding-inline:max(16px,4vw)}
+.scroll{overflow-x:auto}
+
+/* top band */
+header{background:linear-gradient(var(--band),var(--band2));color:#f6ead0;padding-block:18px 22px}
+.top{display:flex;flex-wrap:wrap;align-items:center;gap:10px 20px;justify-content:space-between}
+header h1{font-size:clamp(28px,4vw,40px);color:var(--gold);text-shadow:2px 2px 0 #000}
+.status{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;font-size:14px;color:#e6d6b4}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:#8a7a5c;margin-right:6px;vertical-align:middle}
+.dot.live{background:#5fcf78;box-shadow:0 0 0 0 #5fcf7899;animation:pulse 2s infinite}
+.dot.stale{background:#ffb02e}
+@keyframes pulse{70%{box-shadow:0 0 0 8px #5fcf7800}100%{box-shadow:0 0 0 0 #5fcf7800}}
+@media(prefers-reduced-motion:reduce){.dot.live{animation:none}}
+header select,header .btn{background:#4a3b25;border:1px solid #6b5636;border-radius:8px;min-height:40px;padding:0 10px;color:#f6ead0}
+.searchbox{position:relative;margin-top:16px}
+#q{width:100%;min-height:54px;font-size:18px;padding:0 16px 0 48px;border-radius:12px;border:2px solid #6b5636;background:#fffbf2;color:#24190d}
+#q::placeholder{color:#8a7a5c}
+.searchbox svg{position:absolute;left:16px;top:17px;width:20px;height:20px;color:#8a7a5c}
+#results{position:absolute;z-index:20;left:0;right:0;top:calc(100% + 6px);background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 32px #0006;list-style:none;margin:0;padding:6px;max-height:min(440px,60vh);overflow:auto}
+#results[hidden]{display:none}
+#results li{display:grid;grid-template-columns:36px minmax(0,1fr) auto;align-items:center;gap:10px;padding:6px 10px;border-radius:8px;cursor:pointer;min-height:44px}
+#results li[aria-selected=true],#results li:hover{background:light-dark(#f3e7cc,#3a3124)}
+#results .p{font-variant-numeric:tabular-nums;color:var(--soft);font-size:14px}
+#results .none{display:block;color:var(--soft)}
+.ico{width:32px;height:32px;object-fit:contain;image-rendering:pixelated;flex:none}
+
+/* main */
+main{padding-block:22px 40px;display:grid;gap:22px}
+.grid{display:grid;gap:22px;grid-template-columns:minmax(0,1fr)}
+@media(min-width:960px){.grid{grid-template-columns:minmax(0,2.2fr) minmax(0,1fr)}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:clamp(16px,2.4vw,24px)}
+.item-head{display:flex;gap:16px;align-items:flex-start}
+.item-head .big{width:64px;height:64px;image-rendering:pixelated;object-fit:contain;background:light-dark(#f3e7cc,#30281c);border-radius:12px;padding:6px;flex:none}
+.item-head h2{font-size:clamp(28px,3.6vw,42px)}
+.ex{color:var(--soft);margin:6px 0 0;font-size:15px}
+.tags{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;font-size:13px}
+.tag{border:1px solid var(--line);border-radius:999px;padding:2px 10px;color:var(--soft);text-decoration:none}
+a.tag:hover{color:var(--ink)}
+.star{margin-left:auto;flex:none;width:44px;height:44px;border-radius:10px;border:1px solid var(--line);background:none;font-size:22px;line-height:1;color:var(--soft)}
+.star[aria-pressed=true]{color:#e0a800;border-color:#e0a800}
+.prices{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-top:20px}
+.pbox{border-radius:12px;padding:12px 14px;background:light-dark(#f8f0de,#2c251a)}
+.pbox .l{font-size:14px;color:var(--soft)}
+.pbox .v{font-family:"Pixelify Sans",Rubik,sans-serif;font-size:clamp(26px,3.4vw,38px);line-height:1.1;font-variant-numeric:tabular-nums}
+.pbox .t{font-size:13px;color:var(--soft)}
+.pbox.buy .v{color:var(--buy)}.pbox.sell .v{color:var(--sell)}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px 18px;margin-top:16px}
+.stat .l{font-size:13px;color:var(--soft)}
+.stat .v{font-weight:600;font-variant-numeric:tabular-nums}
+.pos{color:var(--up)}.neg{color:var(--down)}
+
+/* chart */
+.chart-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-top:22px}
+.chart-head h3{font-size:22px}
+.seg{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.seg button{border:0;background:none;min-height:40px;min-width:52px;padding:0 12px}
+.seg button[aria-pressed=true]{background:var(--band);color:var(--gold)}
+.legend{display:flex;gap:16px;font-size:14px;color:var(--soft);margin-top:8px}
+.legend i{display:inline-block;width:14px;height:3px;vertical-align:middle;margin-right:6px;border-radius:2px}
+.chartbox{position:relative;margin-top:6px}
+#chart{display:block;width:100%;height:clamp(260px,38vw,380px);touch-action:pan-y}
+#chart text{font:12px Rubik,sans-serif;fill:var(--soft)}
+#tip{position:absolute;pointer-events:none;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 10px;font-size:13px;box-shadow:0 6px 18px #0003;white-space:nowrap;font-variant-numeric:tabular-nums}
+#tip[hidden]{display:none}
+.msg{color:var(--soft);padding:40px 0;text-align:center}
+
+/* side lists */
+aside{display:grid;gap:22px;align-content:start}
+aside h3{font-size:22px;margin-bottom:8px}
+.mini{list-style:none;margin:0;padding:0}
+.mini li{display:grid;grid-template-columns:32px minmax(0,1fr) auto;gap:10px;align-items:center;padding:6px 4px;border-top:1px solid var(--line);cursor:pointer;min-height:44px}
+.mini li:first-child{border-top:0}
+.mini li:hover{background:light-dark(#f8f0de,#2c251a)}
+.mini .n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mini .r{text-align:right;font-size:14px;font-variant-numeric:tabular-nums}
+.mini .r small{display:block;font-size:12px}
+.empty{color:var(--soft);font-size:15px;margin:0}
+
+/* browse table */
+.browse-head{display:flex;flex-wrap:wrap;align-items:end;justify-content:space-between;gap:12px;margin-bottom:12px}
+.browse-head h2{font-size:clamp(24px,3vw,32px)}
+.filters{display:flex;flex-wrap:wrap;gap:10px;align-items:center;font-size:14px}
+.filters label{display:flex;align-items:center;gap:6px;color:var(--soft)}
+.filters select,.filters input[type=number]{background:var(--panel);border:1px solid var(--line);border-radius:8px;min-height:44px;padding:0 10px;font-size:16px}
+.filters input[type=number]{width:110px}
+.filters input[type=checkbox]{width:20px;height:20px}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th,td{padding:8px 10px;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap}
+th{font-size:13px;color:var(--soft);font-weight:500}
+th button{background:none;border:0;padding:0;color:inherit;font:inherit}
+th button[aria-sort]{color:var(--ink);font-weight:600}
+th:first-child,td:first-child{text-align:left}
+tbody tr{cursor:pointer}
+tbody tr:hover{background:light-dark(#f8f0de,#2c251a)}
+td.name{display:flex;align-items:center;gap:10px;min-width:200px}
+td.name .ico{width:28px;height:28px}
+td.name span{overflow:hidden;text-overflow:ellipsis;max-width:260px}
+.pager{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:12px;font-size:14px;color:var(--soft)}
+.pager button{background:var(--panel);border:1px solid var(--line);border-radius:8px;min-height:44px;padding:0 16px}
+.pager button:disabled{opacity:.4;cursor:default}
+@media(max-width:600px){.scroll td.name{position:sticky;left:0;background:var(--panel);min-width:150px}td.name span{max-width:110px}}
+footer{color:var(--soft);font-size:14px;padding-bottom:40px}
+footer p{margin:4px 0}
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <div class="top">
+      <h1>07Flipper prices</h1>
+      <div class="status">
+        <span id="status"><span class="dot"></span>Loading prices…</span>
+        <label>Market
+          <select id="market" aria-label="Market">
+            <option value="osrs">Main game</option>
+            <option value="osrs-hc">Hardcore</option>
+            <option value="dmm">Deadman</option>
+          </select>
+        </label>
+        <button class="btn" id="refresh" type="button">Refresh now</button>
+      </div>
+    </div>
+    <div class="searchbox">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
+      <input id="q" type="search" autocomplete="off" spellcheck="false" placeholder="Search any item: whip, bond, shark…  (press / to search)" aria-label="Search items" role="combobox" aria-expanded="false" aria-controls="results">
+      <ul id="results" role="listbox" hidden></ul>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="grid">
+    <section class="card" id="detail" aria-live="polite">
+      <p class="msg" id="detail-msg">Loading the item list from the OSRS Wiki…</p>
+    </section>
+    <aside>
+      <section class="card">
+        <h3>Watchlist</h3>
+        <ul class="mini" id="watch"></ul>
+      </section>
+      <section class="card">
+        <h3>Recently viewed</h3>
+        <ul class="mini" id="recent"></ul>
+      </section>
+    </aside>
+  </div>
+
+  <section class="card">
+    <div class="browse-head">
+      <h2>All items</h2>
+      <div class="filters">
+        <label>Show
+          <select id="view">
+            <option value="margin">Best margins</option>
+            <option value="volume">Most traded</option>
+            <option value="risers">Rising vs hourly average</option>
+            <option value="fallers">Falling vs hourly average</option>
+            <option value="profit">Most profit per limit</option>
+          </select>
+        </label>
+        <label>Min volume per hour <input id="minvol" type="number" min="0" step="10" value="50" inputmode="numeric"></label>
+        <label><input id="f2p" type="checkbox"> Free-to-play only</label>
+      </div>
+    </div>
+    <div class="scroll">
+      <table>
+        <thead><tr id="thead"></tr></thead>
+        <tbody id="tbody"></tbody>
+      </table>
+    </div>
+    <div class="pager">
+      <button id="prev" type="button">Previous</button>
+      <span id="pageinfo"></span>
+      <button id="next" type="button">Next</button>
+    </div>
+  </section>
+
+  <footer>
+    <p>Prices come from the <a href="https://prices.runescape.wiki/">OSRS Wiki real-time prices API</a>, which is built from RuneLite players' Grand Exchange trades. This page refreshes them every 60 seconds, straight from your browser.</p>
+    <p>"Buy" is the latest instant-buy price, "Sell" the latest instant-sell price. Margin = buy price after 2% GE tax (capped at 5M, exempt items excluded) minus sell price. Volume per hour and the hourly average come from the Wiki's hourly feed, which runs a little behind the live prices.<span id="hourinfo"></span> Part of <a href="https://github.com/hhmakedon/07Flipper">07Flipper</a>.</p>
+  </footer>
+</main>
+
+<script>
+{
+const API = 'https://prices.runescape.wiki/api/v2/';
+const IMG = 'https://oldschool.runescape.wiki/images/';
+const REFRESH = 60;
+const PAGE = 50;
+const TAX_FREE_NAMES = ['Chisel','Gardening trowel','Hammer','Needle','Old school bond','Pestle and mortar','Rake','Saw','Secateurs','Seed dibber','Shears','Spade','Watering can','Ardougne teleport (tablet)','Bass','Bread','Bronze arrow','Bronze dart','Cake','Camelot teleport (tablet)','Civitas illa fortis teleport','Cooked chicken','Cooked meat','Energy potion(4)','Energy potion(3)','Energy potion(2)','Energy potion(1)','Falador teleport (tablet)','Games necklace(8)','Herring','Iron arrow','Iron dart','Kourend castle teleport (tablet)','Lobster','Lumbridge teleport (tablet)','Mackerel','Meat pie','Mind rune','Pike','Ring of dueling(8)','Salmon','Shrimps','Steel arrow','Steel dart','Teleport to house (tablet)','Tuna','Varrock teleport (tablet)'];
+const NATURE_RUNE = 561;
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const gp = n => n == null || !isFinite(n) ? '–' : Math.round(n).toLocaleString('en-US');
+const short = n => {
+  if (n == null || !isFinite(n)) return '–';
+  const a = Math.abs(n);
+  if (a >= 1e9) return (n / 1e9).toFixed(a >= 1e10 ? 1 : 2) + 'b';
+  if (a >= 1e6) return (n / 1e6).toFixed(a >= 1e7 ? 1 : 2) + 'm';
+  if (a >= 1e4) return (n / 1e3).toFixed(a >= 1e5 ? 0 : 1) + 'k';
+  return Math.round(n).toLocaleString('en-US');
+};
+const pct = n => n == null || !isFinite(n) ? '–' : (n > 0 ? '+' : '') + n.toFixed(Math.abs(n) < 10 ? 2 : 1) + '%';
+const ago = secs => {
+  if (!secs) return 'no trades yet';
+  const s = Math.max(0, Date.now() / 1000 - secs);
+  if (s < 60) return Math.round(s) + 's ago';
+  if (s < 3600) return Math.round(s / 60) + 'm ago';
+  if (s < 86400) return Math.round(s / 3600) + 'h ago';
+  return Math.round(s / 86400) + 'd ago';
+};
+const icon = it => it && it.icon ? IMG + encodeURIComponent(it.icon.replace(/ /g, '_')) : '';
+const imgTag = (it, cls = 'ico') => `<img class="${cls}" src="${esc(icon(it))}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">`;
+const store = {
+  get(k, d) { try { const v = localStorage.getItem('07fp.' + k); return v ? JSON.parse(v) : d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem('07fp.' + k, JSON.stringify(v)); } catch {} }
+};
+
+const S = {
+  market: store.get('market', 'osrs'),
+  items: [], byId: new Map(), taxFree: new Set(),
+  latest: {}, hour: {}, hourTs: 0,
+  lastOk: null, failing: false, nextAt: 0,
+  sel: null, period: store.get('period', '24h'), series: null, seriesKey: '',
+  watch: store.get('watch', []), recent: store.get('recent', []),
+  view: store.get('view', 'margin'), minvol: store.get('minvol', 50), f2p: store.get('f2p', false),
+  sort: null, page: 0, hits: [], hi: -1
+};
+
+async function getJSON(path) {
+  const r = await fetch(API + path, { cache: 'no-store' });
+  if (!r.ok) throw new Error(r.status + ' ' + path);
+  return r.json();
+}
+
+/* ---------- derived numbers ---------- */
+function tax(id, price) {
+  if (!price || S.taxFree.has(id)) return 0;
+  return price >= 250e6 ? 5e6 : Math.floor(price * 0.02);
+}
+function row(it) {
+  const l = S.latest[it.id] || {}, h = S.hour[it.id] || {};
+  const buy = l.high || null, sell = l.low || null;
+  const margin = buy && sell ? buy - tax(it.id, buy) - sell : null;
+  const roi = margin != null && sell ? margin / sell * 100 : null;
+  const vol = (h.highPriceVolume || 0) + (h.lowPriceVolume || 0);
+  //compared with the latest hourly average the wiki has published (its 6h and 24h feeds lag by many hours)
+  const avgHour = h.avgHighPrice && h.avgLowPrice ? (h.avgHighPrice + h.avgLowPrice) / 2 : (h.avgHighPrice || h.avgLowPrice || null);
+  const mid = buy && sell ? (buy + sell) / 2 : (buy || sell);
+  const change = avgHour && mid ? (mid - avgHour) / avgHour * 100 : null;
+  const limitProfit = margin != null && it.limit ? margin * it.limit : null;
+  return { it, buy, sell, buyT: l.highTime, sellT: l.lowTime, margin, roi, vol, avgHour, change, limitProfit };
+}
+
+/* ---------- status line ---------- */
+function drawStatus() {
+  const el = $('status');
+  if (!S.lastOk) {
+    el.innerHTML = S.failing ? '<span class="dot stale"></span>Can’t reach the OSRS Wiki, retrying…' : '<span class="dot"></span>Loading prices…';
+    return;
+  }
+  const age = Math.round((Date.now() - S.lastOk) / 1000);
+  const next = Math.max(0, Math.round((S.nextAt - Date.now()) / 1000));
+  const fresh = age <= REFRESH + 30 && !S.failing;
+  el.innerHTML = `<span class="dot ${fresh ? 'live' : 'stale'}"></span>${fresh ? 'Live' : 'Prices are stale'} · updated ${age}s ago · next in ${next}s`;
+}
+
+/* ---------- loading ---------- */
+async function loadItems() {
+  const list = await getJSON(S.market + '/mapping');
+  S.items = list.filter(x => x && x.id != null && x.name);
+  S.byId = new Map(S.items.map(x => [x.id, x]));
+  S.taxFree = new Set(S.items.filter(x => TAX_FREE_NAMES.includes(x.name)).map(x => x.id));
+}
+async function loadPrices() {
+  try {
+    const [l, h] = await Promise.all([getJSON(S.market + '/latest'), getJSON(S.market + '/1h')]);
+    S.latest = l.data || {}; S.hour = h.data || {}; S.hourTs = h.timestamp || 0;
+    $('hourinfo').textContent = S.hourTs ? ` The newest hour it has published started ${ago(S.hourTs)}.` : '';
+    S.lastOk = Date.now(); S.failing = false;
+  } catch (e) {
+    S.failing = true;
+  }
+  S.nextAt = Date.now() + REFRESH * 1000;
+  drawStatus(); drawDetail(); drawSide(); drawTable();
+}
+let tick = 0;
+async function refreshLoop() {
+  tick++;
+  await loadPrices();
+  if (S.sel && S.period === '24h' && tick % 5 === 0) loadSeries(true);
+}
+
+/* ---------- search ---------- */
+function search(q) {
+  q = q.trim().toLowerCase();
+  if (!q) return [];
+  const out = [];
+  for (const it of S.items) {
+    const n = it.name.toLowerCase();
+    let s = -1;
+    if (n === q) s = 0;
+    else if (n.startsWith(q)) s = 1;
+    else if (n.includes(' ' + q)) s = 2;
+    else if (n.includes(q)) s = 3;
+    else if (String(it.id) === q) s = 0;
+    if (s >= 0) out.push([s, -row(it).vol, n.length, it]);
+  }
+  out.sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
+  return out.slice(0, 10).map(x => x[3]);
+}
+function drawResults() {
+  const box = $('results'), q = $('q');
+  if (!q.value.trim()) { box.hidden = true; q.setAttribute('aria-expanded', 'false'); return; }
+  box.innerHTML = S.hits.length ? S.hits.map((it, i) => {
+    const r = row(it);
+    return `<li role="option" id="opt-${i}" data-id="${it.id}" aria-selected="${i === S.hi}">${imgTag(it)}<span>${esc(it.name)}</span><span class="p">${r.buy ? short(r.buy) + ' gp' : ''}</span></li>`;
+  }).join('') : '<li class="none">No items match that name.</li>';
+  box.hidden = false; q.setAttribute('aria-expanded', 'true');
+  q.setAttribute('aria-activedescendant', S.hi >= 0 ? 'opt-' + S.hi : '');
+}
+
+/* ---------- detail ---------- */
+function select(id, push = true) {
+  const it = S.byId.get(+id);
+  if (!it) return;
+  S.sel = it;
+  S.recent = [it.id, ...S.recent.filter(x => x !== it.id)].slice(0, 8);
+  store.set('recent', S.recent); store.set('last', it.id);
+  if (push && location.hash !== '#item-' + it.id) history.replaceState(null, '', '#item-' + it.id);
+  document.title = it.name + ' · 07Flipper prices';
+  S.series = null;
+  drawDetail(); drawSide();
+  loadSeries();
+}
+function drawDetail() {
+  const box = $('detail'), it = S.sel;
+  if (!it) return;
+  const r = row(it);
+  const watched = S.watch.includes(it.id);
+  const nat = S.latest[NATURE_RUNE] || {};
+  const alch = it.highalch && r.buy ? it.highalch - r.buy - (nat.high || 0) : null;
+  const wikiName = encodeURIComponent(it.name.replace(/ /g, '_'));
+  const stats = [
+    ['Margin after tax', r.margin == null ? '–' : gp(r.margin) + ' gp', r.margin > 0 ? 'pos' : r.margin < 0 ? 'neg' : ''],
+    ['Return on investment', pct(r.roi), r.roi > 0 ? 'pos' : r.roi < 0 ? 'neg' : ''],
+    ['GE tax on sale', r.buy ? gp(tax(it.id, r.buy)) + ' gp' : '–', ''],
+    ['Buy limit (4h)', it.limit ? gp(it.limit) : 'unknown', ''],
+    ['Profit per full limit', r.limitProfit == null ? '–' : short(r.limitProfit) + ' gp', r.limitProfit > 0 ? 'pos' : r.limitProfit < 0 ? 'neg' : ''],
+    ['Traded per hour', gp(r.vol), ''],
+    ['Now vs hourly average', pct(r.change), r.change > 0 ? 'pos' : r.change < 0 ? 'neg' : ''],
+    ['High alch', it.highalch ? gp(it.highalch) + ' gp' : '–', ''],
+    ['Alch profit (buy + nature rune)', alch == null ? '–' : gp(alch) + ' gp', alch > 0 ? 'pos' : alch < 0 ? 'neg' : '']
+  ];
+  box.innerHTML = `
+    <div class="item-head">
+      ${imgTag(it, 'big')}
+      <div>
+        <h2>${esc(it.name)}</h2>
+        <p class="ex">${esc(it.examine || '')}</p>
+        <div class="tags">
+          <span class="tag">${it.members ? 'Members' : 'Free-to-play'}</span>
+          <span class="tag">ID ${it.id}</span>
+          <a class="tag" href="https://prices.runescape.wiki/osrs/item/${it.id}" target="_blank" rel="noopener">Wiki prices</a>
+          <a class="tag" href="https://oldschool.runescape.wiki/w/${wikiName}" target="_blank" rel="noopener">Wiki page</a>
+        </div>
+      </div>
+      <button class="star" id="star" type="button" aria-pressed="${watched}" aria-label="${watched ? 'Remove from' : 'Add to'} watchlist" title="${watched ? 'Remove from' : 'Add to'} watchlist">${watched ? '★' : '☆'}</button>
+    </div>
+    <div class="prices">
+      <div class="pbox buy"><div class="l">Buy price (instant buy)</div><div class="v">${r.buy ? gp(r.buy) : '–'}</div><div class="t">${ago(r.buyT)}</div></div>
+      <div class="pbox sell"><div class="l">Sell price (instant sell)</div><div class="v">${r.sell ? gp(r.sell) : '–'}</div><div class="t">${ago(r.sellT)}</div></div>
+    </div>
+    <div class="stats">${stats.map(([l, v, c]) => `<div class="stat"><div class="l">${l}</div><div class="v ${c}">${v}</div></div>`).join('')}</div>
+    <div class="chart-head">
+      <h3>Price history</h3>
+      <div class="seg" role="group" aria-label="Time range">${['24h', '7d', '30d', '1y'].map(p => `<button type="button" data-p="${p}" aria-pressed="${p === S.period}">${p}</button>`).join('')}</div>
+    </div>
+    <div class="legend"><span><i style="background:var(--buy)"></i>Buy (avg instant buy)</span><span><i style="background:var(--sell)"></i>Sell (avg instant sell)</span><span><i style="background:var(--soft);opacity:.5;height:8px"></i>Volume</span></div>
+    <div class="chartbox"><svg id="chart" role="img" aria-label="Price history chart"></svg><div id="tip" hidden></div></div>`;
+  chartRO.observe($('chart'));
+  drawChart();
+}
+
+/* ---------- chart ---------- */
+async function loadSeries(quiet) {
+  const it = S.sel; if (!it) return;
+  const key = S.market + ':' + it.id + ':' + S.period;
+  S.seriesKey = key;
+  if (!quiet) { S.series = null; drawChart(); }
+  let result;
+  try {
+    const d = await getJSON(`${S.market}/timeseries?id=${it.id}&lookback=${S.period}`);
+    result = (d.data || []).filter(p => p.timestamp).sort((a, b) => a.timestamp - b.timestamp);
+  } catch (e) {
+    result = quiet && Array.isArray(S.series) ? S.series : 'error';
+  }
+  if (S.seriesKey !== key) return;          // the person picked another item or range meanwhile
+  S.series = result;
+  drawChart();
+}
+function niceTicks(min, max, n) {
+  const span = max - min || Math.abs(max) || 1;
+  const step0 = span / n, mag = 10 ** Math.floor(Math.log10(step0));
+  const step = [1, 2, 2.5, 5, 10].map(m => m * mag).find(s => s >= step0);
+  const out = [];
+  for (let v = Math.ceil(min / step) * step; v <= max + 1e-9; v += step) out.push(v);
+  return out;
+}
+function timeLabel(t) {
+  const d = new Date(t * 1000);
+  if (S.period === '24h') return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  if (S.period === '1y') return d.toLocaleDateString([], { month: 'short', year: '2-digit' });
+  return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+}
+let geo = null;
+function drawChart() {
+  const svg = $('chart'); if (!svg) return;
+  const W = svg.clientWidth, H = svg.clientHeight;
+  if (!W) return;
+  const data = S.series;
+  if (!data || data === 'error' || !data.length) {
+    const msg = data === 'error' ? 'Couldn’t load the price history. It will retry with the next refresh.' : data ? 'No trades recorded in this period.' : 'Loading price history…';
+    svg.innerHTML = `<text x="${W / 2}" y="${H / 2}" text-anchor="middle">${esc(msg)}</text>`;
+    geo = null; return;
+  }
+  const L = 58, R = 12, T = 12, B = 28, volH = Math.round((H - T - B) * 0.2);
+  const pH = H - T - B - volH - 8;
+  const vals = data.flatMap(p => [p.avgHighPrice, p.avgLowPrice]).filter(v => v != null);
+  let lo = Math.min(...vals), hi = Math.max(...vals);
+  const pad = (hi - lo) * 0.08 || hi * 0.02 || 1; lo -= pad; hi += pad;
+  const t0 = data[0].timestamp, t1 = data[data.length - 1].timestamp;
+  const x = t => L + (t1 === t0 ? (W - L - R) / 2 : (t - t0) / (t1 - t0) * (W - L - R));
+  const y = v => T + (1 - (v - lo) / (hi - lo)) * pH;
+  const vmax = Math.max(1, ...data.map(p => (p.highPriceVolume || 0) + (p.lowPriceVolume || 0)));
+  const vy0 = T + pH + 8 + volH;
+  const line = k => {
+    let d = '', pen = false;
+    for (const p of data) {
+      if (p[k] == null) { pen = false; continue; }
+      d += (pen ? 'L' : 'M') + x(p.timestamp).toFixed(1) + ',' + y(p[k]).toFixed(1);
+      pen = true;
+    }
+    return d;
+  };
+  const ticks = niceTicks(lo, hi, Math.max(3, Math.round(pH / 60)));
+  const nx = Math.max(2, Math.floor((W - L - R) / 110));
+  const xt = Array.from({ length: nx + 1 }, (_, i) => t0 + (t1 - t0) * i / nx);
+  const bw = Math.max(1, (W - L - R) / data.length - 1);
+  svg.innerHTML = `
+    ${ticks.map(v => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${L - 8}" y="${y(v) + 4}" text-anchor="end">${short(v)}</text>`).join('')}
+    ${data.map(p => { const v = (p.highPriceVolume || 0) + (p.lowPriceVolume || 0); const h = v / vmax * volH; return v ? `<rect x="${(x(p.timestamp) - bw / 2).toFixed(1)}" y="${(vy0 - h).toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" fill="var(--soft)" opacity=".35"/>` : ''; }).join('')}
+    <path d="${line('avgLowPrice')}" fill="none" stroke="var(--sell)" stroke-width="2" stroke-linejoin="round"/>
+    <path d="${line('avgHighPrice')}" fill="none" stroke="var(--buy)" stroke-width="2" stroke-linejoin="round"/>
+    ${xt.map((t, i) => `<text x="${x(t)}" y="${H - 8}" text-anchor="${i === 0 ? 'start' : i === nx ? 'end' : 'middle'}">${esc(timeLabel(t))}</text>`).join('')}
+    <line id="cross" y1="${T}" y2="${vy0}" stroke="var(--soft)" stroke-dasharray="3 3" visibility="hidden"/>
+    <circle id="ch" r="4" fill="var(--buy)" visibility="hidden"/><circle id="cl" r="4" fill="var(--sell)" visibility="hidden"/>`;
+  geo = { data, x, y, L, R, W };
+}
+const chartRO = new ResizeObserver(() => drawChart());
+function hover(e) {
+  const svg = $('chart'), tip = $('tip');
+  if (!geo || !svg) return;
+  const rect = svg.getBoundingClientRect(), mx = e.clientX - rect.left;
+  if (mx < geo.L || mx > geo.W - geo.R) { leave(); return; }
+  let best = geo.data[0], bd = Infinity;
+  for (const p of geo.data) { const d = Math.abs(geo.x(p.timestamp) - mx); if (d < bd) { bd = d; best = p; } }
+  const px = geo.x(best.timestamp);
+  const cross = $('cross'), ch = $('ch'), cl = $('cl');
+  cross.setAttribute('x1', px); cross.setAttribute('x2', px); cross.setAttribute('visibility', 'visible');
+  for (const [c, k] of [[ch, 'avgHighPrice'], [cl, 'avgLowPrice']]) {
+    if (best[k] == null) c.setAttribute('visibility', 'hidden');
+    else { c.setAttribute('cx', px); c.setAttribute('cy', geo.y(best[k])); c.setAttribute('visibility', 'visible'); }
+  }
+  const when = new Date(best.timestamp * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  tip.innerHTML = `<b>${esc(when)}</b><br><span style="color:var(--buy)">Buy ${gp(best.avgHighPrice)}</span><br><span style="color:var(--sell)">Sell ${gp(best.avgLowPrice)}</span><br>Volume ${gp((best.highPriceVolume || 0) + (best.lowPriceVolume || 0))}`;
+  tip.hidden = false;
+  const tw = tip.offsetWidth;
+  tip.style.left = Math.min(Math.max(0, px + 12), rect.width - tw) + 'px';
+  tip.style.top = '8px';
+  if (px + 12 + tw > rect.width) tip.style.left = Math.max(0, px - tw - 12) + 'px';
+}
+function leave() {
+  const tip = $('tip'); if (tip) tip.hidden = true;
+  for (const id of ['cross', 'ch', 'cl']) { const el = $(id); if (el) el.setAttribute('visibility', 'hidden'); }
+}
+
+/* ---------- side lists ---------- */
+function mini(ids, emptyText) {
+  const rows = ids.map(id => S.byId.get(id)).filter(Boolean);
+  if (!rows.length) return `<li style="cursor:default;display:block"><p class="empty">${emptyText}</p></li>`;
+  return rows.map(it => {
+    const r = row(it);
+    return `<li data-id="${it.id}">${imgTag(it)}<span class="n">${esc(it.name)}</span><span class="r">${r.buy ? short(r.buy) : '–'}<small class="${r.margin > 0 ? 'pos' : r.margin < 0 ? 'neg' : ''}">${r.margin == null ? '' : (r.margin > 0 ? '+' : '') + short(r.margin)}</small></span></li>`;
+  }).join('');
+}
+function drawSide() {
+  $('watch').innerHTML = mini(S.watch, 'Tap ☆ on an item to keep an eye on it here.');
+  $('recent').innerHTML = mini(S.recent, 'Items you open show up here.');
+}
+
+/* ---------- browse table ---------- */
+const COLS = [
+  ['name', 'Item'], ['buy', 'Buy'], ['sell', 'Sell'], ['margin', 'Margin'], ['roi', 'ROI'],
+  ['vol', 'Vol / hour'], ['limit', 'Limit'], ['limitProfit', 'Profit / limit'], ['change', 'vs hour avg']
+];
+const VIEW_SORT = { margin: ['margin', -1], volume: ['vol', -1], risers: ['change', -1], fallers: ['change', 1], profit: ['limitProfit', -1] };
+function drawTable() {
+  if (!S.items.length) return;
+  const [key, dir] = S.sort || VIEW_SORT[S.view];
+  let rows = S.items.map(row).filter(r => r.buy && r.sell && r.vol >= S.minvol && (!S.f2p || !r.it.members));
+  if (S.view === 'margin' || S.view === 'profit') rows = rows.filter(r => r.margin > 0);
+  const val = r => key === 'name' ? r.it.name : key === 'limit' ? (r.it.limit || 0) : r[key];
+  rows.sort((a, b) => {
+    const A = val(a), B = val(b);
+    if (key === 'name') return dir * A.localeCompare(B);
+    if (A == null) return 1; if (B == null) return -1;
+    return dir * (A - B);
+  });
+  const pages = Math.max(1, Math.ceil(rows.length / PAGE));
+  S.page = Math.min(S.page, pages - 1);
+  const slice = rows.slice(S.page * PAGE, S.page * PAGE + PAGE);
+  $('thead').innerHTML = COLS.map(([k, l]) => `<th><button type="button" data-k="${k}"${k === key ? ` aria-sort="${dir > 0 ? 'ascending' : 'descending'}"` : ''}>${l}${k === key ? (dir > 0 ? ' ▲' : ' ▼') : ''}</button></th>`).join('');
+  $('tbody').innerHTML = slice.length ? slice.map(r => `<tr data-id="${r.it.id}">
+      <td class="name">${imgTag(r.it)}<span>${esc(r.it.name)}</span></td>
+      <td>${gp(r.buy)}</td><td>${gp(r.sell)}</td>
+      <td class="${r.margin > 0 ? 'pos' : r.margin < 0 ? 'neg' : ''}">${gp(r.margin)}</td>
+      <td>${pct(r.roi)}</td><td>${gp(r.vol)}</td><td>${r.it.limit ? gp(r.it.limit) : '–'}</td>
+      <td>${r.limitProfit == null ? '–' : short(r.limitProfit)}</td>
+      <td class="${r.change > 0 ? 'pos' : r.change < 0 ? 'neg' : ''}">${pct(r.change)}</td></tr>`).join('')
+    : `<tr><td colspan="${COLS.length}" class="msg" style="text-align:center">No items match these filters. Try a lower minimum volume.</td></tr>`;
+  $('pageinfo').textContent = rows.length ? `${S.page * PAGE + 1}–${S.page * PAGE + slice.length} of ${rows.length.toLocaleString('en-US')} items` : '';
+  $('prev').disabled = S.page === 0; $('next').disabled = S.page >= pages - 1;
+}
+
+/* ---------- events ---------- */
+$('q').addEventListener('input', e => { S.hits = search(e.target.value); S.hi = S.hits.length ? 0 : -1; drawResults(); });
+$('q').addEventListener('keydown', e => {
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    if (!S.hits.length) return;
+    e.preventDefault();
+    S.hi = (S.hi + (e.key === 'ArrowDown' ? 1 : -1) + S.hits.length) % S.hits.length;
+    drawResults(); $('opt-' + S.hi)?.scrollIntoView({ block: 'nearest' });
+  } else if (e.key === 'Enter') {
+    const it = S.hits[S.hi] || S.hits[0];
+    if (it) { select(it.id); closeSearch(true); }
+  } else if (e.key === 'Escape') closeSearch(true);
+});
+function closeSearch(clear) {
+  if (clear) $('q').value = '';
+  S.hits = []; S.hi = -1; drawResults();
+}
+$('results').addEventListener('mousedown', e => {
+  const li = e.target.closest('li[data-id]'); if (!li) return;
+  e.preventDefault(); select(li.dataset.id); closeSearch(true); $('q').blur();
+});
+document.addEventListener('click', e => { if (!e.target.closest('.searchbox')) { S.hits = []; drawResults(); } });
+document.addEventListener('keydown', e => {
+  if (e.key === '/' && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); $('q').focus(); }
+});
+$('detail').addEventListener('click', e => {
+  const p = e.target.closest('[data-p]');
+  if (p) { S.period = p.dataset.p; store.set('period', S.period); drawDetail(); loadSeries(); return; }
+  if (e.target.closest('#star') && S.sel) {
+    const id = S.sel.id;
+    S.watch = S.watch.includes(id) ? S.watch.filter(x => x !== id) : [id, ...S.watch];
+    store.set('watch', S.watch); drawDetail(); drawSide();
+  }
+});
+$('detail').addEventListener('pointermove', e => { if (e.target.closest('#chart')) hover(e); });
+$('detail').addEventListener('pointerleave', leave);
+for (const id of ['watch', 'recent']) $(id).addEventListener('click', e => { const li = e.target.closest('li[data-id]'); if (li) { select(li.dataset.id); scrollTo({ top: 0, behavior: 'smooth' }); } });
+$('tbody').addEventListener('click', e => { const tr = e.target.closest('tr[data-id]'); if (tr) { select(tr.dataset.id); scrollTo({ top: 0, behavior: 'smooth' }); } });
+$('thead').addEventListener('click', e => {
+  const b = e.target.closest('[data-k]'); if (!b) return;
+  const [k, d] = S.sort || VIEW_SORT[S.view];
+  S.sort = [b.dataset.k, b.dataset.k === k ? -d : (b.dataset.k === 'name' ? 1 : -1)];
+  S.page = 0; drawTable();
+});
+$('view').addEventListener('change', e => { S.view = e.target.value; S.sort = null; S.page = 0; store.set('view', S.view); drawTable(); });
+$('minvol').addEventListener('input', e => { S.minvol = Math.max(0, +e.target.value || 0); S.page = 0; store.set('minvol', S.minvol); drawTable(); });
+$('f2p').addEventListener('change', e => { S.f2p = e.target.checked; S.page = 0; store.set('f2p', S.f2p); drawTable(); });
+$('prev').addEventListener('click', () => { S.page--; drawTable(); });
+$('next').addEventListener('click', () => { S.page++; drawTable(); });
+$('refresh').addEventListener('click', () => { loadPrices(); if (S.sel) loadSeries(true); });
+$('market').addEventListener('change', async e => {
+  S.market = e.target.value; store.set('market', S.market);
+  S.lastOk = null; drawStatus();
+  try { await loadItems(); } catch { S.failing = true; drawStatus(); return; }
+  await loadPrices();
+  if (S.sel) select(S.sel.id, false);
+});
+addEventListener('hashchange', () => { const m = location.hash.match(/^#item-(\d+)$/); if (m && (!S.sel || S.sel.id !== +m[1])) select(m[1], false); });
+
+/* ---------- start ---------- */
+async function start() {
+  $('market').value = S.market; $('view').value = S.view; $('minvol').value = S.minvol; $('f2p').checked = S.f2p;
+  setInterval(drawStatus, 1000);
+  for (let tries = 0; ; tries++) {
+    try { await loadItems(); break; }
+    catch (e) {
+      S.failing = true; drawStatus();
+      $('detail-msg').textContent = 'Couldn’t reach the OSRS Wiki. Retrying…';
+      await new Promise(r => setTimeout(r, Math.min(30000, 3000 * (tries + 1))));
+    }
+  }
+  const m = location.hash.match(/^#item-(\d+)$/);
+  const first = m && S.byId.has(+m[1]) ? +m[1] : S.byId.has(store.get('last', 0)) ? store.get('last', 0) : 4151;
+  select(first, !!m);
+  await refreshLoop();
+  setInterval(refreshLoop, REFRESH * 1000);
+}
+start();
+}
+</script>
+</body>
+</html>
